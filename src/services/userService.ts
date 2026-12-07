@@ -634,7 +634,7 @@ export async function createWithdrawal(params: {
   if (user.withdrawalsFrozen) {
     return {
       success: false,
-      error: `Выводы для вашего кабинета временно заблокированы администратором: ${
+      error: `Выводы для вашего кабинета временно ограничены: ${
         user.freezeReason || 'Проверка службы безопасности'
       }. Пожалуйста, свяжитесь с поддержкой.`,
     };

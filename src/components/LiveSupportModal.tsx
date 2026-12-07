@@ -36,6 +36,7 @@ export const LiveSupportModal: React.FC<LiveSupportModalProps> = ({
   const [messages, setMessages] = useState<SupportMessage[]>([]);
   const [input, setInput] = useState('');
   const [isSending, setIsSending] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
   const [authMsg, setAuthMsg] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -43,36 +44,68 @@ export const LiveSupportModal: React.FC<LiveSupportModalProps> = ({
     'Выдайте кошелёк для пополнения',
     'Где статус моей заявки?',
     'Забыл указать Memo/Tag',
-    'Вопрос по заморозке вывода',
+    'Вопрос по проверке вывода',
   ];
 
   useEffect(() => {
     if (!isOpen || !currentUser) {
       setMessages([]);
       setThreadHeader(null);
+      setChatError(null);
       return;
     }
 
-    void ensureSupportThread({
-      userId: currentUser.id,
-      userLogin: currentUser.login,
-      userName: currentUser.name,
-    });
+    let cancelled = false;
+    let unsubHeader: (() => void) | null = null;
+    let unsubMessages: (() => void) | null = null;
 
-    const unsubHeader = subscribeSupportThreadHeader(currentUser.id, (header) => {
-      setThreadHeader(header);
-      if (header && header.unreadByUser > 0 && isOpen) {
-        void markThreadReadByUser(currentUser.id);
+    const setup = async () => {
+      try {
+        await ensureSupportThread({
+          userId: currentUser.id,
+          userLogin: currentUser.login,
+          userName: currentUser.name,
+        });
+      } catch (err) {
+        if (!cancelled) {
+          console.error('Failed to ensure support thread:', err);
+        }
       }
-    });
 
-    const unsubMessages = subscribeSupportThreadMessages(currentUser.id, (msgs) => {
-      setMessages(msgs);
-    });
+      if (cancelled) return;
+
+      unsubHeader = subscribeSupportThreadHeader(
+        currentUser.id,
+        (header) => {
+          setThreadHeader(header);
+          if (header && header.unreadByUser > 0 && isOpen) {
+            void markThreadReadByUser(currentUser.id).catch(() => {});
+          }
+        },
+        (err) => {
+          console.warn('Support header subscription warning:', err);
+        }
+      );
+
+      unsubMessages = subscribeSupportThreadMessages(
+        currentUser.id,
+        (msgs) => {
+          setMessages(msgs);
+          setChatError(null);
+        },
+        (err) => {
+          console.error('Support messages subscription error:', err);
+          setChatError('Не удалось синхронизировать сообщения. Попробуйте переоткрыть чат.');
+        }
+      );
+    };
+
+    void setup();
 
     return () => {
-      unsubHeader();
-      unsubMessages();
+      cancelled = true;
+      if (unsubHeader) unsubHeader();
+      if (unsubMessages) unsubMessages();
     };
   }, [isOpen, currentUser?.id, currentUser?.login, currentUser?.name]);
 
@@ -91,6 +124,7 @@ export const LiveSupportModal: React.FC<LiveSupportModalProps> = ({
     const text = (textToSend ?? input).trim();
     if (!text || isSending) return;
 
+    setChatError(null);
     setIsSending(true);
     try {
       await sendSupportMessage({
@@ -100,7 +134,12 @@ export const LiveSupportModal: React.FC<LiveSupportModalProps> = ({
         sender: 'user',
         text,
       });
-      setInput('');
+      if (textToSend === undefined) {
+        setInput('');
+      }
+    } catch (err) {
+      console.error('Failed to send support message:', err);
+      setChatError('Не удалось отправить сообщение. Проверьте подключение или обновите страницу.');
     } finally {
       setIsSending(false);
     }
@@ -200,6 +239,12 @@ export const LiveSupportModal: React.FC<LiveSupportModalProps> = ({
           </div>
         ) : (
           <>
+            {chatError && (
+              <div className="px-4 py-2 bg-red-950/60 border-b border-red-500/35 text-xs text-red-300">
+                {chatError}
+              </div>
+            )}
+
             {/* Message history */}
             <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#06080C]/70">
               {displayedMessages.map((m) => {

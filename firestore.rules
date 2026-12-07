@@ -369,7 +369,11 @@ service cloud.firestore {
 
     // Live support chat threads + subcollection messages (Master Gate)
     match /supportThreads/{threadId} {
-      allow get: if isValidId(threadId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow get: if isValidId(threadId) && (
+        isAdmin() ||
+        isOwner(threadId) ||
+        (isSignedIn() && resource != null && resource.data.userId == request.auth.uid)
+      );
       allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
 
       allow create: if isValidId(threadId) &&
@@ -397,11 +401,21 @@ service cloud.firestore {
       match /messages/{messageId} {
         allow get: if isValidId(threadId) && isValidId(messageId) && (
           isAdmin() ||
-          (isSignedIn() && get(/databases/$(database)/documents/supportThreads/$(threadId)).data.userId == request.auth.uid)
+          isOwner(threadId) ||
+          (
+            isSignedIn() &&
+            exists(/databases/$(database)/documents/supportThreads/$(threadId)) &&
+            get(/databases/$(database)/documents/supportThreads/$(threadId)).data.userId == request.auth.uid
+          )
         );
         allow list: if isValidId(threadId) && (
           isAdmin() ||
-          (isSignedIn() && get(/databases/$(database)/documents/supportThreads/$(threadId)).data.userId == request.auth.uid)
+          isOwner(threadId) ||
+          (
+            isSignedIn() &&
+            exists(/databases/$(database)/documents/supportThreads/$(threadId)) &&
+            get(/databases/$(database)/documents/supportThreads/$(threadId)).data.userId == request.auth.uid
+          )
         );
 
         allow create: if isValidId(threadId) && isValidId(messageId) &&

@@ -50,6 +50,7 @@ import { subscribeAllOrdersForAdmin } from '../services/orderStorage';
 import {
   SupportThread,
   SupportMessage,
+  ensureSupportThread,
   subscribeAllSupportThreadsForAdmin,
   subscribeSupportThreadMessages,
   sendSupportMessage,
@@ -131,6 +132,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   // Support chat state
   const [selectedChatUserId, setSelectedChatUserId] = useState<string>('');
   const [chatReplyInput, setChatReplyInput] = useState('');
+  const [isSendingReply, setIsSendingReply] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
 
   // Search & Filtering
@@ -193,10 +195,16 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     const unsubWithdrawals = subscribeAllWithdrawalsForAdmin(setWithdrawals);
     const unsubDeposits = subscribeAllDepositsForAdmin(setDeposits);
     const unsubOrders = subscribeAllOrdersForAdmin(setOrders);
-    const unsubThreads = subscribeAllSupportThreadsForAdmin((list) => {
-      setSupportThreads(list);
-      setSelectedChatUserId((prev) => prev || list[0]?.userId || '');
-    });
+    const unsubThreads = subscribeAllSupportThreadsForAdmin(
+      (list) => {
+        setSupportThreads(list);
+        setSelectedChatUserId((prev) => prev || list[0]?.userId || '');
+      },
+      (err) => {
+        console.error('Admin support threads subscription error:', err);
+        showToast('Не удалось загрузить список диалогов поддержки.');
+      }
+    );
     const unsubWallets = subscribeMasterWallets(setWalletsConfig);
 
     return () => {
@@ -218,25 +226,54 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     }
   }, [walletTargetUserId, walletTargetNetworkId, users]);
 
-  const activeChatThread =
-    supportThreads.find((t) => t.userId === selectedChatUserId) || supportThreads[0];
+  const matchedChatThread = selectedChatUserId
+    ? supportThreads.find((t) => t.userId === selectedChatUserId)
+    : supportThreads[0];
+  const selectedChatClient = selectedChatUserId
+    ? users.find((u) => u.id === selectedChatUserId)
+    : undefined;
+  const activeChatThread: SupportThread | undefined =
+    matchedChatThread ||
+    (selectedChatClient
+      ? {
+          id: selectedChatClient.id,
+          userId: selectedChatClient.id,
+          userLogin: selectedChatClient.login,
+          userName: selectedChatClient.name,
+          status: 'open',
+          unreadByAdmin: 0,
+          unreadByUser: 0,
+          updatedAt: Date.now(),
+          messages: [],
+        }
+      : undefined);
   const activeChatUserId = activeChatThread?.userId || selectedChatUserId;
+  const hasPersistedThread = Boolean(matchedChatThread);
 
   // Subscribe to selected thread messages in real time
   useEffect(() => {
     if (!isOpen || !isAuthenticated || activeTab !== 'chat' || !activeChatUserId) {
+      setActiveChatMessages([]);
       return;
     }
 
-    void markThreadReadByAdmin(activeChatUserId);
+    if (hasPersistedThread) {
+      void markThreadReadByAdmin(activeChatUserId).catch(() => {});
+    }
 
-    const unsubMsgs = subscribeSupportThreadMessages(activeChatUserId, (msgs) => {
-      setActiveChatMessages(msgs);
-      setTimeout(() => chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
-    });
+    const unsubMsgs = subscribeSupportThreadMessages(
+      activeChatUserId,
+      (msgs) => {
+        setActiveChatMessages(msgs);
+        setTimeout(() => chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
+      },
+      (err) => {
+        console.warn('Admin chat messages subscription warning:', err);
+      }
+    );
 
     return () => unsubMsgs();
-  }, [isOpen, isAuthenticated, activeTab, activeChatUserId]);
+  }, [isOpen, isAuthenticated, activeTab, activeChatUserId, hasPersistedThread]);
 
   const handleGoogleAdminSignIn = async () => {
     setAuthError('');
@@ -324,24 +361,49 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     }
   };
 
+  // Open or start chat with any specific client
+  const handleOpenClientChat = async (client: UserProfile) => {
+    setSelectedChatUserId(client.id);
+    setActiveTab('chat');
+    try {
+      await ensureSupportThread({
+        userId: client.id,
+        userLogin: client.login,
+        userName: client.name,
+      });
+      await markThreadReadByAdmin(client.id);
+    } catch (err) {
+      console.error('Failed to open client chat:', err);
+      showToast('Не удалось открыть диалог с клиентом.');
+    }
+  };
+
   // Send live reply in Support Chat
   const handleSendAdminReply = async (e: React.FormEvent) => {
     e.preventDefault();
     const text = chatReplyInput.trim();
-    if (!text || !activeChatUserId) return;
+    if (!text || !activeChatUserId || isSendingReply) return;
 
     const currentThread = supportThreads.find((t) => t.userId === activeChatUserId);
     const client = users.find((u) => u.id === activeChatUserId);
 
-    setChatReplyInput('');
-    await sendSupportMessage({
-      userId: activeChatUserId,
-      userLogin: currentThread?.userLogin || client?.login || 'client',
-      userName: currentThread?.userName || client?.name || 'Клиент',
-      sender: 'operator',
-      text,
-    });
-    await markThreadReadByAdmin(activeChatUserId);
+    setIsSendingReply(true);
+    try {
+      await sendSupportMessage({
+        userId: activeChatUserId,
+        userLogin: currentThread?.userLogin || client?.login || 'client',
+        userName: currentThread?.userName || client?.name || 'Клиент',
+        sender: 'operator',
+        text,
+      });
+      setChatReplyInput('');
+      await markThreadReadByAdmin(activeChatUserId).catch(() => {});
+    } catch (err) {
+      console.error('Failed to send admin reply:', err);
+      showToast('Не удалось отправить ответ клиенту. Попробуйте ещё раз.');
+    } finally {
+      setIsSendingReply(false);
+    }
   };
 
   // Action: Freeze user withdrawals
@@ -402,7 +464,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   // Action: Reject withdrawal and refund
   const handleConfirmRejectWithdrawal = async () => {
     if (!rejectingWithdrawal) return;
-    const reason = rejectReasonInput.trim() || 'Отклонено администратором';
+    const reason = rejectReasonInput.trim() || 'Отклонено службой безопасности';
     await rejectWithdrawalAndRefund(rejectingWithdrawal.id, reason);
     showToast(`Вывод ${rejectingWithdrawal.id} отклонен, средства возвращены клиенту.`);
     setRejectingWithdrawal(null);
@@ -844,10 +906,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setSelectedChatUserId(client.id);
-                                  setActiveTab('chat');
-                                }}
+                                onClick={() => void handleOpenClientChat(client)}
                                 className="px-3 py-1.5 bg-white/[0.05] hover:bg-white/[0.1] text-slate-200 border border-white/[0.09] rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5"
                               >
                                 <MessageSquare className="w-3.5 h-3.5 text-emerald-400" />
@@ -1153,8 +1212,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   </div>
 
                   {supportThreads.length === 0 ? (
-                    <div className="p-6 text-center text-xs text-slate-500">
-                      Обращений пока нет.
+                    <div className="p-5 text-center text-xs text-slate-500 border-b border-white/[0.06]">
+                      Активных диалогов пока нет. Выберите клиента ниже, чтобы написать первым.
                     </div>
                   ) : (
                     <div className="divide-y divide-white/[0.06]">
@@ -1167,7 +1226,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                             type="button"
                             onClick={() => {
                               setSelectedChatUserId(t.userId);
-                              void markThreadReadByAdmin(t.userId);
+                              void markThreadReadByAdmin(t.userId).catch(() => {});
                             }}
                             className={`w-full p-4 text-left transition-colors ${
                               isActive ? 'bg-white/[0.06]' : 'hover:bg-white/[0.03]'
@@ -1198,6 +1257,42 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                           </button>
                         );
                       })}
+                    </div>
+                  )}
+
+                  {users.some((u) => !supportThreads.some((t) => t.userId === u.id)) && (
+                    <div className="border-t border-white/[0.07]">
+                      <div className="px-4 py-2.5 bg-[#07090D] text-[11px] font-medium text-slate-400">
+                        Начать диалог с клиентом
+                      </div>
+                      <div className="divide-y divide-white/[0.05]">
+                        {users
+                          .filter((u) => !supportThreads.some((t) => t.userId === u.id))
+                          .map((u) => {
+                            const isActive = activeChatThread?.userId === u.id;
+                            return (
+                              <button
+                                key={u.id}
+                                type="button"
+                                onClick={() => void handleOpenClientChat(u)}
+                                className={`w-full px-4 py-3 text-left transition-colors flex items-center justify-between gap-2 ${
+                                  isActive ? 'bg-white/[0.06]' : 'hover:bg-white/[0.03]'
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <div className="text-xs font-medium text-slate-200 truncate">
+                                    {u.name}{' '}
+                                    <span className="font-mono text-[#E2C98F]">@{u.login}</span>
+                                  </div>
+                                  <div className="text-[10px] font-mono text-slate-500 mt-0.5">
+                                    {u.clientCode || u.id.slice(0, 10)}
+                                  </div>
+                                </div>
+                                <span className="text-[11px] text-emerald-400 shrink-0">Написать</span>
+                              </button>
+                            );
+                          })}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1343,11 +1438,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         />
                         <button
                           type="submit"
-                          disabled={!chatReplyInput.trim()}
+                          disabled={!chatReplyInput.trim() || isSendingReply}
                           className="px-4 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-[#04120C] font-bold rounded-xl text-xs transition-colors flex items-center gap-1.5 shrink-0"
                         >
                           <Send className="w-3.5 h-3.5" />
-                          <span>Отправить</span>
+                          <span>{isSendingReply ? 'Отправка...' : 'Отправить'}</span>
                         </button>
                       </form>
                     </>

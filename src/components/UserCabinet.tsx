@@ -174,14 +174,19 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
 
   // Request personal deposit wallet directly from operator in Live Support Chat
   const handleRequestPersonalWallet = async () => {
-    await sendSupportMessage({
-      userId: user.id,
-      userLogin: user.login,
-      userName: user.name,
-      sender: 'user',
-      text: `Здравствуйте! Прошу выдать персональный адрес кошелька для пополнения: ${selectedDepCurrency.symbol} (${selectedDepNetwork.name}) для кабинета ${user.clientCode || user.id}.`,
-    });
-    onOpenSupport();
+    try {
+      await sendSupportMessage({
+        userId: user.id,
+        userLogin: user.login,
+        userName: user.name,
+        sender: 'user',
+        text: `Здравствуйте! Прошу выдать персональный адрес кошелька для пополнения: ${selectedDepCurrency.symbol} (${selectedDepNetwork.name}) для кабинета ${user.clientCode || user.id}.`,
+      });
+    } catch (err) {
+      console.error('Failed to send personal wallet request:', err);
+    } finally {
+      onOpenSupport();
+    }
   };
 
   // Verify Real On-chain Transaction Hash from client's wallet
@@ -301,7 +306,7 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
       });
 
       if (res.success) {
-        setDisputeSuccessMsg(`Новый адрес (${replacementAddr.trim()}) передан администратору для проведения ручной выплаты.`);
+        setDisputeSuccessMsg(`Новый адрес (${replacementAddr.trim()}) передан в финансовый отдел для проведения ручной выплаты.`);
         setTimeout(() => {
           setIsDisputeModalOpen(false);
           setDisputeSuccessMsg(null);
@@ -388,7 +393,7 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
               {user.withdrawalsFrozen ? (
                 <div className="flex items-center gap-1.5 text-red-400 font-semibold text-sm">
                   <ShieldAlert className="w-4 h-4" />
-                  <span>Вывод заморожен администратором</span>
+                  <span>Вывод временно приостановлен</span>
                 </div>
               ) : (
                 <div className="flex items-center gap-1.5 text-emerald-400 font-semibold text-sm">
@@ -442,7 +447,7 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
                   <span className="font-mono font-bold">
                     {withdrawals.find((w) => w.status === 'in_dispute' || w.status === 'frozen_by_admin')?.providedReplacementAddress}
                   </span>{' '}
-                  (Ожидает ручной проверки и выплаты администратором).
+                  (Ожидает проверки и проведения выплаты).
                 </p>
               )}
             </div>
@@ -624,7 +629,7 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
               </span>
               <span className={resolvedDepositInfo.isPersonal ? 'text-emerald-400 font-medium' : 'text-[#E2C98F] font-medium'}>
                 {resolvedDepositInfo.isPersonal
-                  ? 'Персональный адрес (выдан администратором)'
+                  ? 'Персональный адрес для пополнения'
                   : 'Дежурный шлюз сервиса'}
               </span>
             </div>
@@ -1100,7 +1105,7 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
             >
               <ArrowUpFromLine className="w-4 h-4" />
               <span>
-                {user.withdrawalsFrozen ? 'Вывод средств заблокирован администратором' : 'Подтвердить вывод'}
+                {user.withdrawalsFrozen ? 'Вывод средств временно ограничен' : 'Подтвердить вывод'}
               </span>
             </button>
           </form>
@@ -1201,7 +1206,7 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
 
                       {w.disputeResolutionNote && (
                         <p className="text-[11px] text-emerald-400">
-                          ✓ Спор решен администратором: {w.disputeResolutionNote}
+                          ✓ Спор урегулирован: {w.disputeResolutionNote}
                         </p>
                       )}
                     </div>
@@ -1371,7 +1376,7 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
                     type="submit"
                     className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-[#04120C] font-bold rounded-xl text-xs transition-colors shadow-lg"
                   >
-                    Отправить адрес администратору
+                    Отправить новый адрес
                   </button>
                 </div>
               </form>
