@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
 import { motion } from 'motion/react';
 import {
   ArrowRight,
@@ -12,6 +13,7 @@ import { INITIAL_CURRENCIES } from './data/currencies';
 import { Currency, ExchangeOrder } from './types/crypto';
 import { fetchLiveRates } from './services/ratesService';
 import { getExchangeSettings, saveOrder, ExchangeSettings } from './services/orderStorage';
+import { subscribeMasterWallets } from './services/blockchainService';
 import { Header } from './components/Header';
 import { AtmosphericBackdrop } from './components/AtmosphericBackdrop';
 import { ExchangeWidget } from './components/ExchangeWidget';
@@ -28,12 +30,15 @@ import { UserCabinet } from './components/UserCabinet';
 import { CabinetAuthGate } from './components/CabinetAuthGate';
 import { AdminPortal } from './components/AdminPortal';
 import { UserProfile } from './types/user';
-import { getCurrentUser, USERS_UPDATED_EVENT } from './services/userService';
+import { subscribeUserProfile } from './services/userService';
+import { auth, testConnection } from './firebase';
 
 export default function App() {
   const [currencies, setCurrencies] = useState<Currency[]>(INITIAL_CURRENCIES);
   const [activeTab, setActiveTab] = useState<'exchange' | 'cabinet' | 'rates' | 'reserves' | 'aml' | 'faq'>('exchange');
-  const [currentUser, setCurrentUser] = useState<UserProfile | null>(() => getCurrentUser());
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+  const [authReady, setAuthReady] = useState(false);
   const [currentOrder, setCurrentOrder] = useState<ExchangeOrder | null>(null);
   const [settings, setSettings] = useState<ExchangeSettings>(() => getExchangeSettings());
 
@@ -110,16 +115,45 @@ export default function App() {
     };
   }, []);
 
-  // Sync currentUser across tabs / admin updates
+  // Verify Firestore connection and sync master gateway wallets on mount
   useEffect(() => {
-    const syncUser = () => {
-      setCurrentUser(getCurrentUser());
-    };
-    window.addEventListener(USERS_UPDATED_EVENT, syncUser);
-    window.addEventListener('storage', syncUser);
+    void testConnection();
+    const unsubWallets = subscribeMasterWallets(() => {});
+    return () => unsubWallets();
+  }, []);
+
+  // Firebase Auth + real-time Cloud Firestore user profile subscription
+  useEffect(() => {
+    let unsubProfile: (() => void) | null = null;
+
+    const unsubAuth = onAuthStateChanged(auth, (fbUser) => {
+      setFirebaseUser(fbUser);
+      if (unsubProfile) {
+        unsubProfile();
+        unsubProfile = null;
+      }
+
+      if (!fbUser) {
+        setCurrentUser(null);
+        setAuthReady(true);
+        return;
+      }
+
+      unsubProfile = subscribeUserProfile(
+        fbUser.uid,
+        (profile) => {
+          setCurrentUser(profile);
+          setAuthReady(true);
+        },
+        () => {
+          setAuthReady(true);
+        }
+      );
+    });
+
     return () => {
-      window.removeEventListener(USERS_UPDATED_EVENT, syncUser);
-      window.removeEventListener('storage', syncUser);
+      unsubAuth();
+      if (unsubProfile) unsubProfile();
     };
   }, []);
 
@@ -528,7 +562,11 @@ export default function App() {
 
           {/* TAB: CABINET (ЛИЧНЫЙ КАБИНЕТ / АВТОРИЗАЦИЯ) */}
           {activeTab === 'cabinet' && (
-            currentUser ? (
+            !authReady ? (
+              <div className="max-w-md mx-auto py-16 text-center text-xs text-slate-400">
+                Подключение к облачному кабинету...
+              </div>
+            ) : currentUser ? (
               <UserCabinet
                 user={currentUser}
                 currencies={currencies}
@@ -536,7 +574,14 @@ export default function App() {
                 onOpenSupport={() => setIsSupportOpen(true)}
               />
             ) : (
-              <CabinetAuthGate onAuthenticated={(user) => setCurrentUser(user)} />
+              <CabinetAuthGate
+                pendingGoogleUser={firebaseUser}
+                onAuthenticated={(user) => setCurrentUser(user)}
+                onCancelPendingGoogle={() => {
+                  setFirebaseUser(null);
+                  setCurrentUser(null);
+                }}
+              />
             )
           )}
 
@@ -633,15 +678,13 @@ export default function App() {
           }
         }}
         currencies={currencies}
-        onDataChanged={() => {
-          setCurrentUser(getCurrentUser());
-        }}
       />
 
       <LiveSupportModal
         isOpen={isSupportOpen}
         onClose={() => setIsSupportOpen(false)}
         currentUser={currentUser}
+        onOpenCabinet={() => setActiveTab('cabinet')}
       />
     </div>
   );

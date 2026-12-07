@@ -1,0 +1,423 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Startup connection validation
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // Core helper primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (request.auth.token.email == 'andreykarelinstroy@gmail.com' && request.auth.token.email_verified == true)
+      );
+    }
+
+    // Validation blueprints
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'id', 'clientCode', 'login', 'name', 'email', 'role',
+          'verificationLevel', 'withdrawalsFrozen', 'disputeOpen',
+          'balances', 'registeredAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'clientCode', 'login', 'name', 'email', 'role',
+          'verificationLevel', 'withdrawalsFrozen', 'freezeReason', 'frozenAt',
+          'disputeOpen', 'disputeReason', 'disputeOpenedAt', 'disputedWithdrawalId',
+          'telegramUsername', 'balances', 'customDepositWallets', 'customDepositMemos',
+          'acceptedTermsAt', 'registeredAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.clientCode is string && data.clientCode.size() >= 3 && data.clientCode.size() <= 32 &&
+        data.login is string && data.login.size() >= 2 && data.login.size() <= 48 && data.login.matches('^[a-zA-Z0-9._\\-]+$') &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.email is string && data.email.size() <= 120 &&
+        data.role in ['user', 'admin'] &&
+        data.verificationLevel in ['standard', 'verified'] &&
+        data.withdrawalsFrozen is bool &&
+        data.disputeOpen is bool &&
+        data.balances is map && data.balances.size() <= 20 &&
+        (!('freezeReason' in data) || (data.freezeReason is string && data.freezeReason.size() <= 400)) &&
+        (!('frozenAt' in data) || data.frozenAt is number) &&
+        (!('disputeReason' in data) || (data.disputeReason is string && data.disputeReason.size() <= 400)) &&
+        (!('disputeOpenedAt' in data) || data.disputeOpenedAt is number) &&
+        (!('disputedWithdrawalId' in data) || (data.disputedWithdrawalId is string && data.disputedWithdrawalId.size() <= 64)) &&
+        (!('telegramUsername' in data) || (data.telegramUsername is string && data.telegramUsername.size() <= 64)) &&
+        (!('customDepositWallets' in data) || (data.customDepositWallets is map && data.customDepositWallets.size() <= 25)) &&
+        (!('customDepositMemos' in data) || (data.customDepositMemos is map && data.customDepositMemos.size() <= 25)) &&
+        (!('acceptedTermsAt' in data) || data.acceptedTermsAt is number) &&
+        data.registeredAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDeposit(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'currencyId', 'networkId', 'amount', 'depositAddress', 'status', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'currencyId', 'networkId', 'amount', 'depositAddress',
+          'depositMemo', 'txHash', 'status', 'createdAt', 'confirmedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.userId) &&
+        data.currencyId is string && data.currencyId.size() >= 1 && data.currencyId.size() <= 32 &&
+        data.networkId is string && data.networkId.size() >= 1 && data.networkId.size() <= 48 &&
+        data.amount is number && data.amount > 0 &&
+        data.depositAddress is string && data.depositAddress.size() >= 4 && data.depositAddress.size() <= 200 &&
+        (!('depositMemo' in data) || (data.depositMemo is string && data.depositMemo.size() <= 100)) &&
+        (!('txHash' in data) || (data.txHash is string && data.txHash.size() <= 200)) &&
+        data.status in ['pending', 'confirmed', 'rejected'] &&
+        data.createdAt is timestamp &&
+        (!('confirmedAt' in data) || data.confirmedAt is timestamp);
+    }
+
+    function isValidWithdrawal(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'currencyId', 'networkId', 'amount', 'fee',
+          'receiveAmount', 'targetAddress', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'currencyId', 'networkId', 'amount', 'fee', 'receiveAmount',
+          'targetAddress', 'originalTargetAddress', 'memo', 'status', 'freezeReason',
+          'disputeResolutionNote', 'providedReplacementAddress', 'providedReplacementMemo',
+          'clientDisputeComment', 'replacementSubmittedAt', 'resolvedByAdmin',
+          'resolvedAt', 'payoutTxHash', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.userId) &&
+        data.currencyId is string && data.currencyId.size() >= 1 && data.currencyId.size() <= 32 &&
+        data.networkId is string && data.networkId.size() >= 1 && data.networkId.size() <= 48 &&
+        data.amount is number && data.amount > 0 &&
+        data.fee is number && data.fee >= 0 &&
+        data.receiveAmount is number && data.receiveAmount > 0 &&
+        data.targetAddress is string && data.targetAddress.size() >= 4 && data.targetAddress.size() <= 200 &&
+        (!('originalTargetAddress' in data) || (data.originalTargetAddress is string && data.originalTargetAddress.size() <= 200)) &&
+        (!('memo' in data) || (data.memo is string && data.memo.size() <= 100)) &&
+        data.status in ['pending', 'frozen_by_admin', 'in_dispute', 'manual_approved', 'completed', 'rejected'] &&
+        (!('freezeReason' in data) || (data.freezeReason is string && data.freezeReason.size() <= 400)) &&
+        (!('disputeResolutionNote' in data) || (data.disputeResolutionNote is string && data.disputeResolutionNote.size() <= 400)) &&
+        (!('providedReplacementAddress' in data) || (data.providedReplacementAddress is string && data.providedReplacementAddress.size() <= 200)) &&
+        (!('providedReplacementMemo' in data) || (data.providedReplacementMemo is string && data.providedReplacementMemo.size() <= 100)) &&
+        (!('clientDisputeComment' in data) || (data.clientDisputeComment is string && data.clientDisputeComment.size() <= 400)) &&
+        (!('replacementSubmittedAt' in data) || data.replacementSubmittedAt is number) &&
+        (!('resolvedByAdmin' in data) || data.resolvedByAdmin is bool) &&
+        (!('resolvedAt' in data) || data.resolvedAt is number) &&
+        (!('payoutTxHash' in data) || (data.payoutTxHash is string && data.payoutTxHash.size() <= 200)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidExchangeOrder(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'fromCurrencyId', 'toCurrencyId', 'fromNetworkId', 'toNetworkId',
+          'fromAmount', 'toAmount', 'exchangeRate', 'networkFee', 'serviceFeePercent', 'rateMode',
+          'depositAddress', 'recipientAddress', 'status', 'currentConfirmations', 'requiredConfirmations',
+          'expiresAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'fromCurrencyId', 'toCurrencyId', 'fromNetworkId', 'toNetworkId',
+          'fromAmount', 'toAmount', 'exchangeRate', 'networkFee', 'serviceFeePercent', 'rateMode',
+          'depositAddress', 'depositMemo', 'recipientAddress', 'recipientMemo',
+          'contactEmail', 'status', 'currentConfirmations', 'requiredConfirmations',
+          'depositTxHash', 'payoutTxHash', 'expiresAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.userId) &&
+        data.fromCurrencyId is string && data.fromCurrencyId.size() <= 32 &&
+        data.toCurrencyId is string && data.toCurrencyId.size() <= 32 &&
+        data.fromNetworkId is string && data.fromNetworkId.size() <= 48 &&
+        data.toNetworkId is string && data.toNetworkId.size() <= 48 &&
+        data.fromAmount is number && data.fromAmount > 0 &&
+        data.toAmount is number && data.toAmount > 0 &&
+        data.exchangeRate is number && data.exchangeRate > 0 &&
+        data.networkFee is number && data.networkFee >= 0 &&
+        data.serviceFeePercent is number && data.serviceFeePercent >= 0 &&
+        data.rateMode in ['fixed', 'float'] &&
+        data.depositAddress is string && data.depositAddress.size() <= 200 &&
+        (!('depositMemo' in data) || (data.depositMemo is string && data.depositMemo.size() <= 100)) &&
+        data.recipientAddress is string && data.recipientAddress.size() <= 200 &&
+        (!('recipientMemo' in data) || (data.recipientMemo is string && data.recipientMemo.size() <= 100)) &&
+        (!('contactEmail' in data) || (data.contactEmail is string && data.contactEmail.size() <= 120)) &&
+        data.status in ['waiting_deposit', 'detected', 'confirming', 'exchanging', 'sending', 'completed', 'expired', 'cancelled'] &&
+        data.currentConfirmations is number && data.currentConfirmations >= 0 &&
+        data.requiredConfirmations is number && data.requiredConfirmations >= 0 &&
+        (!('depositTxHash' in data) || (data.depositTxHash is string && data.depositTxHash.size() <= 200)) &&
+        (!('payoutTxHash' in data) || (data.payoutTxHash is string && data.payoutTxHash.size() <= 200)) &&
+        data.expiresAt is number &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSupportThread(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'userLogin', 'userName', 'status',
+          'unreadByAdmin', 'unreadByUser', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'userLogin', 'userName', 'status',
+          'lastMessageText', 'unreadByAdmin', 'unreadByUser', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.userId) &&
+        data.userLogin is string && data.userLogin.size() <= 48 &&
+        data.userName is string && data.userName.size() <= 80 &&
+        data.status in ['open', 'resolved'] &&
+        (!('lastMessageText' in data) || (data.lastMessageText is string && data.lastMessageText.size() <= 600)) &&
+        data.unreadByAdmin is number && data.unreadByAdmin >= 0 &&
+        data.unreadByUser is number && data.unreadByUser >= 0 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSupportMessage(data) {
+      return data.keys().hasAll(['id', 'sender', 'text', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'sender', 'text', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.sender in ['user', 'operator', 'system'] &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 2000 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidMasterWallets(data) {
+      return data.keys().hasAll([
+          'trc20Address', 'erc20Address', 'btcAddress', 'tonAddress', 'solAddress', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'trc20Address', 'erc20Address', 'btcAddress', 'tonAddress', 'solAddress', 'updatedAt'
+        ]) &&
+        data.trc20Address is string && data.trc20Address.size() <= 150 &&
+        data.erc20Address is string && data.erc20Address.size() <= 150 &&
+        data.btcAddress is string && data.btcAddress.size() <= 150 &&
+        data.tonAddress is string && data.tonAddress.size() <= 150 &&
+        data.solAddress is string && data.solAddress.size() <= 150 &&
+        data.updatedAt is timestamp;
+    }
+
+    // Admins registry
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list, create, update, delete: if isAdmin();
+    }
+
+    // Global gateway wallet configuration (no PII)
+    match /config/{docId} {
+      allow get: if isValidId(docId);
+      allow list: if isAdmin();
+      allow create, update: if isValidId(docId) && isAdmin() && isValidMasterWallets(incoming()) && incoming().updatedAt == request.time;
+    }
+
+    // Client user profiles
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId) &&
+        isSignedIn() &&
+        isValidUserProfile(incoming()) &&
+        incoming().id == userId &&
+        incoming().registeredAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().role == 'user' &&
+            incoming().withdrawalsFrozen == false &&
+            incoming().disputeOpen == false
+          )
+        );
+
+      allow update: if isValidId(userId) &&
+        isSignedIn() &&
+        isValidUserProfile(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().registeredAt == existing().registeredAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().withdrawalsFrozen == existing().withdrawalsFrozen &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['balances', 'disputeOpen', 'disputeReason', 'updatedAt'])
+          )
+        );
+    }
+
+    // Client deposits
+    match /deposits/{depositId} {
+      allow get: if isValidId(depositId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+
+      allow create: if isValidId(depositId) &&
+        isSignedIn() &&
+        isValidDeposit(incoming()) &&
+        incoming().id == depositId &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time;
+
+      allow update: if isValidId(depositId) &&
+        isSignedIn() &&
+        isValidDeposit(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isAdmin() ||
+          (
+            existing().userId == request.auth.uid &&
+            existing().status == 'pending' &&
+            incoming().status == 'confirmed' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'txHash', 'confirmedAt'])
+          )
+        );
+    }
+
+    // Client withdrawals & dispute resolution
+    match /withdrawals/{withdrawalId} {
+      allow get: if isValidId(withdrawalId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+
+      allow create: if isValidId(withdrawalId) &&
+        isSignedIn() &&
+        isValidWithdrawal(incoming()) &&
+        incoming().id == withdrawalId &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.withdrawalsFrozen == false;
+
+      allow update: if isValidId(withdrawalId) &&
+        isSignedIn() &&
+        isValidWithdrawal(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().userId == request.auth.uid &&
+            (existing().status == 'in_dispute' || existing().status == 'frozen_by_admin') &&
+            incoming().status == 'in_dispute' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'providedReplacementAddress', 'providedReplacementMemo',
+              'clientDisputeComment', 'replacementSubmittedAt', 'updatedAt'
+            ])
+          )
+        );
+    }
+
+    // Exchange orders
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+
+      allow create: if isValidId(orderId) &&
+        isSignedIn() &&
+        isValidExchangeOrder(incoming()) &&
+        incoming().id == orderId &&
+        incoming().userId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(orderId) &&
+        isSignedIn() &&
+        isValidExchangeOrder(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().userId == request.auth.uid &&
+            existing().status != 'completed' &&
+            existing().status != 'cancelled' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'depositTxHash', 'payoutTxHash', 'currentConfirmations', 'updatedAt'
+            ])
+          )
+        );
+    }
+
+    // Live support chat threads + subcollection messages (Master Gate)
+    match /supportThreads/{threadId} {
+      allow get: if isValidId(threadId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+
+      allow create: if isValidId(threadId) &&
+        isSignedIn() &&
+        isValidSupportThread(incoming()) &&
+        incoming().id == threadId &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (isOwner(threadId) && incoming().userId == request.auth.uid));
+
+      allow update: if isValidId(threadId) &&
+        isSignedIn() &&
+        isValidSupportThread(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().userId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'userLogin', 'userName', 'lastMessageText', 'unreadByAdmin', 'unreadByUser', 'status', 'updatedAt'
+            ])
+          )
+        );
+
+      match /messages/{messageId} {
+        allow get: if isValidId(threadId) && isValidId(messageId) && (
+          isAdmin() ||
+          (isSignedIn() && get(/databases/$(database)/documents/supportThreads/$(threadId)).data.userId == request.auth.uid)
+        );
+        allow list: if isValidId(threadId) && (
+          isAdmin() ||
+          (isSignedIn() && get(/databases/$(database)/documents/supportThreads/$(threadId)).data.userId == request.auth.uid)
+        );
+
+        allow create: if isValidId(threadId) && isValidId(messageId) &&
+          isSignedIn() &&
+          isValidSupportMessage(incoming()) &&
+          incoming().id == messageId &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/supportThreads/$(threadId)) &&
+          (
+            isAdmin() ||
+            (
+              get(/databases/$(database)/documents/supportThreads/$(threadId)).data.userId == request.auth.uid &&
+              incoming().sender == 'user'
+            )
+          );
+      }
+    }
+  }
+}

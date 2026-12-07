@@ -1,38 +1,42 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { X, Send, Headphones } from 'lucide-react';
+import React, { useState, useRef, useEffect } from 'react';
+import { X, Send, Headphones, Lock, ArrowRight } from 'lucide-react';
 import { UserProfile } from '../types/user';
 import {
+  SupportMessage,
   SupportThread,
-  SUPPORT_UPDATED_EVENT,
-  getOrCreateGuestChatId,
-  getOrCreateThreadForParticipant,
+  ensureSupportThread,
+  subscribeSupportThreadHeader,
+  subscribeSupportThreadMessages,
   sendSupportMessage,
   markThreadReadByUser,
 } from '../services/supportService';
+import { signInWithGoogleCabinet } from '../services/userService';
 
 interface LiveSupportModalProps {
   isOpen: boolean;
   onClose: () => void;
   currentUser: UserProfile | null;
+  onOpenCabinet?: () => void;
 }
+
+const WELCOME_GREETING: SupportMessage = {
+  id: 'welcome-greeting',
+  sender: 'operator',
+  text: 'Здравствуйте! Вы подключены к прямому чату с дежурным оператором KryptonEX. Задайте вопрос или запросите персональный адрес для пополнения.',
+  timestamp: Date.now(),
+};
 
 export const LiveSupportModal: React.FC<LiveSupportModalProps> = ({
   isOpen,
   onClose,
   currentUser,
+  onOpenCabinet,
 }) => {
-  const participantId = currentUser ? currentUser.id : getOrCreateGuestChatId();
-  const participantLogin = currentUser ? currentUser.login : 'guest';
-  const participantName = currentUser ? currentUser.name : 'Гость сайта';
-
-  const [thread, setThread] = useState<SupportThread>(() =>
-    getOrCreateThreadForParticipant({
-      userId: participantId,
-      userLogin: participantLogin,
-      userName: participantName,
-    })
-  );
+  const [threadHeader, setThreadHeader] = useState<SupportThread | null>(null);
+  const [messages, setMessages] = useState<SupportMessage[]>([]);
   const [input, setInput] = useState('');
+  const [isSending, setIsSending] = useState(false);
+  const [authMsg, setAuthMsg] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const quickQuestions = [
@@ -42,53 +46,77 @@ export const LiveSupportModal: React.FC<LiveSupportModalProps> = ({
     'Вопрос по заморозке вывода',
   ];
 
-  const syncThread = useCallback(() => {
-    const t = getOrCreateThreadForParticipant({
-      userId: participantId,
-      userLogin: participantLogin,
-      userName: participantName,
-    });
-    setThread({ ...t, messages: [...t.messages] });
-    if (isOpen) {
-      markThreadReadByUser(participantId);
+  useEffect(() => {
+    if (!isOpen || !currentUser) {
+      setMessages([]);
+      setThreadHeader(null);
+      return;
     }
-  }, [participantId, participantLogin, participantName, isOpen]);
 
-  useEffect(() => {
-    syncThread();
-  }, [syncThread]);
+    void ensureSupportThread({
+      userId: currentUser.id,
+      userLogin: currentUser.login,
+      userName: currentUser.name,
+    });
 
-  useEffect(() => {
-    const onUpdate = () => syncThread();
-    window.addEventListener(SUPPORT_UPDATED_EVENT, onUpdate);
-    window.addEventListener('storage', onUpdate);
+    const unsubHeader = subscribeSupportThreadHeader(currentUser.id, (header) => {
+      setThreadHeader(header);
+      if (header && header.unreadByUser > 0 && isOpen) {
+        void markThreadReadByUser(currentUser.id);
+      }
+    });
+
+    const unsubMessages = subscribeSupportThreadMessages(currentUser.id, (msgs) => {
+      setMessages(msgs);
+    });
+
     return () => {
-      window.removeEventListener(SUPPORT_UPDATED_EVENT, onUpdate);
-      window.removeEventListener('storage', onUpdate);
+      unsubHeader();
+      unsubMessages();
     };
-  }, [syncThread]);
+  }, [isOpen, currentUser?.id, currentUser?.login, currentUser?.name]);
 
   useEffect(() => {
     if (isOpen) {
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [thread.messages.length, isOpen]);
+  }, [messages.length, isOpen]);
 
   if (!isOpen) return null;
 
-  const handleSend = (textToSend?: string) => {
-    const text = (textToSend ?? input).trim();
-    if (!text) return;
+  const displayedMessages = messages.length > 0 ? messages : [WELCOME_GREETING];
 
-    const updated = sendSupportMessage({
-      userId: participantId,
-      userLogin: participantLogin,
-      userName: participantName,
-      sender: 'user',
-      text,
-    });
-    setThread({ ...updated, messages: [...updated.messages] });
-    setInput('');
+  const handleSend = async (textToSend?: string) => {
+    if (!currentUser) return;
+    const text = (textToSend ?? input).trim();
+    if (!text || isSending) return;
+
+    setIsSending(true);
+    try {
+      await sendSupportMessage({
+        userId: currentUser.id,
+        userLogin: currentUser.login,
+        userName: currentUser.name,
+        sender: 'user',
+        text,
+      });
+      setInput('');
+    } finally {
+      setIsSending(false);
+    }
+  };
+
+  const handleQuickGoogleConnect = async () => {
+    setAuthMsg(null);
+    const res = await signInWithGoogleCabinet();
+    if (!res.success) {
+      setAuthMsg(res.error || 'Не удалось выполнить вход');
+      return;
+    }
+    if (!res.profile && onOpenCabinet) {
+      onClose();
+      onOpenCabinet();
+    }
   };
 
   return (
@@ -112,7 +140,10 @@ export const LiveSupportModal: React.FC<LiveSupportModalProps> = ({
               </h3>
               <p className="text-[11px] text-slate-400 mt-0.5">
                 Прямой диалог с оператором ·{' '}
-                <span className="font-mono text-[#E2C98F]">{participantId}</span>
+                <span className="font-mono text-[#E2C98F]">
+                  {currentUser ? currentUser.clientCode || `@${currentUser.login}` : 'Гость'}
+                </span>
+                {threadHeader?.status === 'resolved' && ' · Тикет закрыт'}
               </p>
             </div>
           </div>
@@ -126,78 +157,123 @@ export const LiveSupportModal: React.FC<LiveSupportModalProps> = ({
           </button>
         </div>
 
-        {/* Message history */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#06080C]/70">
-          {thread.messages.map((m) => {
-            const isUser = m.sender === 'user';
-            const timeStr = new Date(m.timestamp).toLocaleTimeString('ru-RU', {
-              hour: '2-digit',
-              minute: '2-digit',
-            });
+        {!currentUser ? (
+          <div className="flex-1 flex flex-col items-center justify-center p-7 text-center space-y-5 bg-[#06080C]/80">
+            <div className="w-12 h-12 rounded-xl bg-[#101520] border border-[#E2C98F]/35 flex items-center justify-center text-[#E2C98F]">
+              <Lock className="w-5 h-5" />
+            </div>
+            <div className="space-y-2 max-w-sm">
+              <h4 className="font-display text-base font-semibold text-white">
+                Войдите для живого чата с оператором
+              </h4>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                Чтобы оператор видел ваш запрос в реальном времени и мог сразу выдать персональный кошелёк в кабинет, авторизуйтесь в 1 клик.
+              </p>
+            </div>
 
-            return (
-              <div
-                key={m.id}
-                className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
+            {authMsg && (
+              <p className="text-xs text-red-400 max-w-sm">{authMsg}</p>
+            )}
+
+            <div className="flex flex-col sm:flex-row gap-2.5 w-full max-w-sm">
+              <button
+                type="button"
+                onClick={handleQuickGoogleConnect}
+                className="flex-1 py-2.5 px-4 bg-emerald-500 hover:bg-emerald-400 text-[#04120C] font-bold rounded-xl text-xs transition-colors"
               >
-                <span className="text-[10px] text-slate-500 mb-1 px-1">
-                  {isUser ? 'Вы' : 'Оператор KryptonEX'}
-                </span>
-                <div
-                  className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-xs sm:text-sm leading-relaxed break-words ${
-                    isUser
-                      ? 'bg-emerald-600 text-white rounded-tr-none'
-                      : 'bg-[#101520] text-slate-200 border border-white/[0.09] rounded-tl-none'
-                  }`}
+                Войти через Google
+              </button>
+              {onOpenCabinet && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenCabinet();
+                  }}
+                  className="flex-1 py-2.5 px-4 bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.1] text-white font-medium rounded-xl text-xs transition-colors flex items-center justify-center gap-1.5"
                 >
-                  {m.text}
-                </div>
-                <span className="text-[10px] text-slate-500 font-mono tabular-nums mt-1 px-1">
-                  {timeStr}
-                </span>
-              </div>
-            );
-          })}
-          <div ref={messagesEndRef} />
-        </div>
+                  <span>В Кабинет</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <>
+            {/* Message history */}
+            <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#06080C]/70">
+              {displayedMessages.map((m) => {
+                const isUser = m.sender === 'user';
+                const timeStr = new Date(m.timestamp).toLocaleTimeString('ru-RU', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                });
 
-        {/* Quick prompt buttons */}
-        <div className="px-4 py-2 border-t border-white/[0.07] bg-[#080B10] overflow-x-auto flex gap-1.5">
-          {quickQuestions.map((q, idx) => (
-            <button
-              key={idx}
-              type="button"
-              onClick={() => handleSend(q)}
-              className="px-2.5 py-1 text-[11px] bg-white/[0.04] hover:bg-white/[0.09] text-slate-300 hover:text-white rounded-lg transition-colors whitespace-nowrap shrink-0 border border-white/[0.08]"
+                return (
+                  <div
+                    key={m.id}
+                    className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
+                  >
+                    <span className="text-[10px] text-slate-500 mb-1 px-1">
+                      {isUser ? 'Вы' : 'Оператор KryptonEX'}
+                    </span>
+                    <div
+                      className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-xs sm:text-sm leading-relaxed break-words ${
+                        isUser
+                          ? 'bg-emerald-600 text-white rounded-tr-none'
+                          : 'bg-[#101520] text-slate-200 border border-white/[0.09] rounded-tl-none'
+                      }`}
+                    >
+                      {m.text}
+                    </div>
+                    <span className="text-[10px] text-slate-500 font-mono tabular-nums mt-1 px-1">
+                      {timeStr}
+                    </span>
+                  </div>
+                );
+              })}
+              <div ref={messagesEndRef} />
+            </div>
+
+            {/* Quick prompt buttons */}
+            <div className="px-4 py-2 border-t border-white/[0.07] bg-[#080B10] overflow-x-auto flex gap-1.5">
+              {quickQuestions.map((q, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => void handleSend(q)}
+                  className="px-2.5 py-1 text-[11px] bg-white/[0.04] hover:bg-white/[0.09] text-slate-300 hover:text-white rounded-lg transition-colors whitespace-nowrap shrink-0 border border-white/[0.08]"
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+
+            {/* Input box */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleSend();
+              }}
+              className="p-3 border-t border-white/[0.08] bg-[#090C12] flex items-center gap-2"
             >
-              {q}
-            </button>
-          ))}
-        </div>
-
-        {/* Input box */}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            handleSend();
-          }}
-          className="p-3 border-t border-white/[0.08] bg-[#090C12] flex items-center gap-2"
-        >
-          <input
-            type="text"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder="Напишите сообщение оператору..."
-            className="flex-1 px-3.5 py-2.5 bg-[#05070A] border border-white/[0.09] rounded-xl text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
-          />
-          <button
-            type="submit"
-            disabled={!input.trim()}
-            className="p-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-[#04120C] font-bold rounded-xl transition-colors shrink-0"
-          >
-            <Send className="w-4 h-4" />
-          </button>
-        </form>
+              <input
+                type="text"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                placeholder="Напишите сообщение оператору..."
+                className="flex-1 px-3.5 py-2.5 bg-[#05070A] border border-white/[0.09] rounded-xl text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+              />
+              <button
+                type="submit"
+                disabled={!input.trim() || isSending}
+                className="p-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-[#04120C] font-bold rounded-xl transition-colors shrink-0"
+              >
+                <Send className="w-4 h-4" />
+              </button>
+            </form>
+          </>
+        )}
       </div>
     </div>
   );

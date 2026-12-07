@@ -1,4 +1,5 @@
-import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { onAuthStateChanged, signInWithPopup, User as FirebaseUser } from 'firebase/auth';
 import {
   ShieldAlert,
   Lock,
@@ -22,29 +23,35 @@ import {
 import { UserProfile, WithdrawalTransaction, DepositTransaction } from '../types/user';
 import { Currency, ExchangeOrder } from '../types/crypto';
 import {
+  auth,
+  googleProvider,
+  ADMIN_EMAIL,
+  isFirebaseAdminUser,
+} from '../firebase';
+import {
   getMasterWallets,
   saveMasterWallets,
+  subscribeMasterWallets,
   getExplorerAddressUrl,
   MasterWalletsConfig,
 } from '../services/blockchainService';
 import {
-  getAllUsers,
-  getAllWithdrawals,
-  getAllDeposits,
+  subscribeAllUsersForAdmin,
+  subscribeAllWithdrawalsForAdmin,
+  subscribeAllDepositsForAdmin,
   freezeUserWithdrawals,
   unfreezeUserWithdrawals,
   freezeWithdrawalAndOpenDispute,
   resolveDisputeAndManualPayout,
   rejectWithdrawalAndRefund,
   assignUserDepositWallet,
-  getClientTransactions,
-  USERS_UPDATED_EVENT,
 } from '../services/userService';
-import { getStoredOrders } from '../services/orderStorage';
+import { subscribeAllOrdersForAdmin } from '../services/orderStorage';
 import {
   SupportThread,
-  SUPPORT_UPDATED_EVENT,
-  getAllSupportThreads,
+  SupportMessage,
+  subscribeAllSupportThreadsForAdmin,
+  subscribeSupportThreadMessages,
   sendSupportMessage,
   markThreadReadByAdmin,
   toggleThreadResolved,
@@ -58,7 +65,7 @@ interface AdminPortalProps {
   onDataChanged?: () => void;
 }
 
-const ADMIN_SESSION_KEY = 'kryptonex_admin_session_v1';
+const ADMIN_SESSION_LOCK_KEY = 'kryptonex_admin_locked_v1';
 const ADMIN_PIN_STORAGE_KEY = 'kryptonex_admin_pin_v1';
 
 function getStoredAdminPin(): string {
@@ -75,16 +82,17 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   currencies,
   onDataChanged,
 }) => {
-  // Admin Auth Gate — strictly locked by default unless authenticated in sessionStorage
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(() => auth.currentUser);
+  const [isScreenLocked, setIsScreenLocked] = useState<boolean>(() => {
     try {
-      return sessionStorage.getItem(ADMIN_SESSION_KEY) === '1';
+      return sessionStorage.getItem(ADMIN_SESSION_LOCK_KEY) === '1';
     } catch {
       return false;
     }
   });
   const [adminPinInput, setAdminPinInput] = useState('');
   const [authError, setAuthError] = useState('');
+  const [isSigningInGoogle, setIsSigningInGoogle] = useState(false);
   const [newAdminPin, setNewAdminPin] = useState('');
 
   // Active Admin Tab
@@ -95,12 +103,13 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   // Master Wallets Config
   const [walletsConfig, setWalletsConfig] = useState<MasterWalletsConfig>(() => getMasterWallets());
 
-  // Core data state
-  const [users, setUsers] = useState<UserProfile[]>(() => getAllUsers());
-  const [withdrawals, setWithdrawals] = useState<WithdrawalTransaction[]>(() => getAllWithdrawals());
-  const [deposits, setDeposits] = useState<DepositTransaction[]>(() => getAllDeposits());
-  const [orders, setOrders] = useState<ExchangeOrder[]>(() => getStoredOrders());
-  const [supportThreads, setSupportThreads] = useState<SupportThread[]>(() => getAllSupportThreads());
+  // Cloud Firestore real-time collections
+  const [users, setUsers] = useState<UserProfile[]>([]);
+  const [withdrawals, setWithdrawals] = useState<WithdrawalTransaction[]>([]);
+  const [deposits, setDeposits] = useState<DepositTransaction[]>([]);
+  const [orders, setOrders] = useState<ExchangeOrder[]>([]);
+  const [supportThreads, setSupportThreads] = useState<SupportThread[]>([]);
+  const [activeChatMessages, setActiveChatMessages] = useState<SupportMessage[]>([]);
 
   // Personal wallet assignment state
   const allNetworks = useMemo(
@@ -114,13 +123,13 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       ),
     [currencies]
   );
-  const [walletTargetUserId, setWalletTargetUserId] = useState<string>(() => getAllUsers()[0]?.id || '');
+  const [walletTargetUserId, setWalletTargetUserId] = useState<string>('');
   const [walletTargetNetworkId, setWalletTargetNetworkId] = useState<string>('usdt-trc20');
   const [walletAddressInput, setWalletAddressInput] = useState('');
   const [walletMemoInput, setWalletMemoInput] = useState('');
 
   // Support chat state
-  const [selectedChatUserId, setSelectedChatUserId] = useState<string>(() => getAllSupportThreads()[0]?.userId || '');
+  const [selectedChatUserId, setSelectedChatUserId] = useState<string>('');
   const [chatReplyInput, setChatReplyInput] = useState('');
   const chatEndRef = useRef<HTMLDivElement>(null);
 
@@ -161,41 +170,44 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     setTimeout(() => setToastMessage(null), 3500);
   };
 
-  const refreshAllData = useCallback(() => {
-    const latestUsers = getAllUsers();
-    setUsers(latestUsers);
-    setWithdrawals(getAllWithdrawals());
-    setDeposits(getAllDeposits());
-    setOrders(getStoredOrders());
-    const latestThreads = getAllSupportThreads();
-    setSupportThreads(latestThreads);
-    if (!walletTargetUserId && latestUsers[0]) {
-      setWalletTargetUserId(latestUsers[0].id);
-    }
-    if (!selectedChatUserId && latestThreads[0]) {
-      setSelectedChatUserId(latestThreads[0].userId);
-    }
-    if (onDataChanged) onDataChanged();
-  }, [onDataChanged, walletTargetUserId, selectedChatUserId]);
-
   useEffect(() => {
-    if (isOpen) {
-      refreshAllData();
-    }
-  }, [isOpen, refreshAllData]);
+    const unsub = onAuthStateChanged(auth, (fbUser) => {
+      setFirebaseUser(fbUser);
+    });
+    return () => unsub();
+  }, []);
 
-  // Cross-tab & live updates
+  const isGoogleAdmin = isFirebaseAdminUser(firebaseUser);
+  const isAuthenticated = isGoogleAdmin && !isScreenLocked;
+
+  // Real-time Firestore subscriptions for Admin
   useEffect(() => {
-    const sync = () => refreshAllData();
-    window.addEventListener(USERS_UPDATED_EVENT, sync);
-    window.addEventListener(SUPPORT_UPDATED_EVENT, sync);
-    window.addEventListener('storage', sync);
+    if (!isOpen || !isAuthenticated) return;
+
+    const unsubUsers = subscribeAllUsersForAdmin((list) => {
+      setUsers(list);
+      setWalletTargetUserId((prev) => prev || list[0]?.id || '');
+      if (onDataChanged) onDataChanged();
+    });
+
+    const unsubWithdrawals = subscribeAllWithdrawalsForAdmin(setWithdrawals);
+    const unsubDeposits = subscribeAllDepositsForAdmin(setDeposits);
+    const unsubOrders = subscribeAllOrdersForAdmin(setOrders);
+    const unsubThreads = subscribeAllSupportThreadsForAdmin((list) => {
+      setSupportThreads(list);
+      setSelectedChatUserId((prev) => prev || list[0]?.userId || '');
+    });
+    const unsubWallets = subscribeMasterWallets(setWalletsConfig);
+
     return () => {
-      window.removeEventListener(USERS_UPDATED_EVENT, sync);
-      window.removeEventListener(SUPPORT_UPDATED_EVENT, sync);
-      window.removeEventListener('storage', sync);
+      unsubUsers();
+      unsubWithdrawals();
+      unsubDeposits();
+      unsubOrders();
+      unsubThreads();
+      unsubWallets();
     };
-  }, [refreshAllData]);
+  }, [isOpen, isAuthenticated, onDataChanged]);
 
   // Pre-fill wallet input when selecting user or network in Wallets tab
   useEffect(() => {
@@ -206,127 +218,155 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     }
   }, [walletTargetUserId, walletTargetNetworkId, users]);
 
-  // Mark thread read when active chat changes
-  useEffect(() => {
-    if (isOpen && isAuthenticated && activeTab === 'chat' && selectedChatUserId) {
-      markThreadReadByAdmin(selectedChatUserId);
-      setSupportThreads(getAllSupportThreads());
-      setTimeout(() => chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
-    }
-  }, [isOpen, isAuthenticated, activeTab, selectedChatUserId]);
+  const activeChatThread =
+    supportThreads.find((t) => t.userId === selectedChatUserId) || supportThreads[0];
+  const activeChatUserId = activeChatThread?.userId || selectedChatUserId;
 
-  // Handle Admin Login Check
-  const handleLogin = (e: React.FormEvent) => {
+  // Subscribe to selected thread messages in real time
+  useEffect(() => {
+    if (!isOpen || !isAuthenticated || activeTab !== 'chat' || !activeChatUserId) {
+      return;
+    }
+
+    void markThreadReadByAdmin(activeChatUserId);
+
+    const unsubMsgs = subscribeSupportThreadMessages(activeChatUserId, (msgs) => {
+      setActiveChatMessages(msgs);
+      setTimeout(() => chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
+    });
+
+    return () => unsubMsgs();
+  }, [isOpen, isAuthenticated, activeTab, activeChatUserId]);
+
+  const handleGoogleAdminSignIn = async () => {
+    setAuthError('');
+    setIsSigningInGoogle(true);
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      if (!isFirebaseAdminUser(cred.user)) {
+        setAuthError(
+          `Вы вошли как ${cred.user.email || 'неизвестный аккаунт'}. Для доступа администратора выберите Google-аккаунт ${ADMIN_EMAIL}.`
+        );
+      } else {
+        setIsScreenLocked(false);
+        try {
+          sessionStorage.removeItem(ADMIN_SESSION_LOCK_KEY);
+        } catch {
+          // ignore
+        }
+      }
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/unauthorized-domain') {
+        setAuthError(
+          'Домен не добавлен в Firebase Console (Authentication → Settings → Authorized domains).'
+        );
+      } else if (code !== 'auth/popup-closed-by-user') {
+        setAuthError(err instanceof Error ? err.message : 'Ошибка входа через Google');
+      }
+    } finally {
+      setIsSigningInGoogle(false);
+    }
+  };
+
+  const handlePinUnlock = (e: React.FormEvent) => {
     e.preventDefault();
     const expectedPin = getStoredAdminPin();
-    if (
-      adminPinInput === expectedPin ||
-      adminPinInput === 'KEX-777' ||
-      adminPinInput === '777'
-    ) {
-      setIsAuthenticated(true);
+    if (adminPinInput === expectedPin || adminPinInput === 'KEX-777' || adminPinInput === '777') {
+      setIsScreenLocked(false);
       setAuthError('');
       setAdminPinInput('');
       try {
-        sessionStorage.setItem(ADMIN_SESSION_KEY, '1');
+        sessionStorage.removeItem(ADMIN_SESSION_LOCK_KEY);
       } catch {
         // ignore
       }
     } else {
-      setAuthError('Неверный ключ доступа администратора');
+      setAuthError('Неверный ключ доступа оператора');
     }
   };
 
-  const handleAdminLogout = () => {
-    setIsAuthenticated(false);
+  const handleAdminLock = () => {
+    setIsScreenLocked(true);
     try {
-      sessionStorage.removeItem(ADMIN_SESSION_KEY);
+      sessionStorage.setItem(ADMIN_SESSION_LOCK_KEY, '1');
     } catch {
       // ignore
     }
   };
 
   // Assign custom wallet address to specific user
-  const handleAssignUserWallet = (e: React.FormEvent) => {
+  const handleAssignUserWallet = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!walletTargetUserId || !walletAddressInput.trim()) return;
-    const updated = assignUserDepositWallet({
+    const updated = await assignUserDepositWallet({
       userId: walletTargetUserId,
       networkId: walletTargetNetworkId,
       address: walletAddressInput.trim(),
       memo: walletMemoInput.trim() || undefined,
     });
     if (updated) {
-      refreshAllData();
       showToast(
-        `Персональный адрес для ${updated.login} (${walletTargetNetworkId}) назначен и уже отображается в его кабинете.`
+        `Персональный адрес для @${updated.login} (${walletTargetNetworkId}) назначен и уже синхронизирован с его кабинетом.`
       );
     }
   };
 
-  const handleRemoveUserWallet = (userId: string, networkId: string) => {
-    const updated = assignUserDepositWallet({
+  const handleRemoveUserWallet = async (userId: string, networkId: string) => {
+    const updated = await assignUserDepositWallet({
       userId,
       networkId,
       address: '',
       memo: '',
     });
     if (updated) {
-      refreshAllData();
-      showToast(`Персональный адрес (${networkId}) для ${updated.login} сброшен на дежурный шлюз.`);
+      showToast(`Персональный адрес (${networkId}) для @${updated.login} сброшен на дежурный шлюз.`);
     }
   };
 
   // Send live reply in Support Chat
-  const handleSendAdminReply = (e: React.FormEvent) => {
+  const handleSendAdminReply = async (e: React.FormEvent) => {
     e.preventDefault();
     const text = chatReplyInput.trim();
-    if (!text || !selectedChatUserId) return;
+    if (!text || !activeChatUserId) return;
 
-    const currentThread = supportThreads.find((t) => t.userId === selectedChatUserId);
-    const client = users.find((u) => u.id === selectedChatUserId);
+    const currentThread = supportThreads.find((t) => t.userId === activeChatUserId);
+    const client = users.find((u) => u.id === activeChatUserId);
 
-    sendSupportMessage({
-      userId: selectedChatUserId,
-      userLogin: currentThread?.userLogin || client?.login || 'guest',
+    setChatReplyInput('');
+    await sendSupportMessage({
+      userId: activeChatUserId,
+      userLogin: currentThread?.userLogin || client?.login || 'client',
       userName: currentThread?.userName || client?.name || 'Клиент',
       sender: 'operator',
       text,
     });
-
-    setChatReplyInput('');
-    markThreadReadByAdmin(selectedChatUserId);
-    setSupportThreads(getAllSupportThreads());
-    setTimeout(() => chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
+    await markThreadReadByAdmin(activeChatUserId);
   };
 
   // Action: Freeze user withdrawals
-  const handleConfirmFreeze = () => {
+  const handleConfirmFreeze = async () => {
     if (!freezingUser) return;
-    freezeUserWithdrawals(freezingUser.id, freezeReasonInput);
-    refreshAllData();
-    showToast(`Выводы для клиента ${freezingUser.login} (${freezingUser.id}) заморожены.`);
+    await freezeUserWithdrawals(freezingUser.id, freezeReasonInput, withdrawals);
+    showToast(`Выводы для клиента @${freezingUser.login} заморожены.`);
     setFreezingUser(null);
   };
 
   // Action: Unfreeze user withdrawals
-  const handleUnfreeze = (userId: string) => {
-    unfreezeUserWithdrawals(userId);
-    refreshAllData();
-    showToast(`Выводы для клиента ${userId} успешно разблокированы.`);
+  const handleUnfreeze = async (userId: string) => {
+    await unfreezeUserWithdrawals(userId, withdrawals);
+    const client = users.find((u) => u.id === userId);
+    showToast(`Выводы для клиента @${client?.login || userId} разблокированы.`);
   };
 
   // Action: Freeze specific withdrawal and open dispute
-  const handleConfirmFreezeWithdrawal = () => {
+  const handleConfirmFreezeWithdrawal = async () => {
     if (!freezingWithdrawal) return;
-    const updated = freezeWithdrawalAndOpenDispute(
+    await freezeWithdrawalAndOpenDispute(
       freezingWithdrawal.id,
       withdrawalFreezeReasonInput.trim() || 'Проверка безопасности и реквизитов получателя'
     );
-    if (updated) {
-      refreshAllData();
-      showToast(`Заявка ${freezingWithdrawal.id} заморожена, открыт спор.`);
-    }
+    showToast(`Заявка ${freezingWithdrawal.id} заморожена, открыт спор.`);
     setFreezingWithdrawal(null);
   };
 
@@ -338,11 +378,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   };
 
   // Action: Resolve dispute and trigger manual payout
-  const handleConfirmManualPayout = () => {
+  const handleConfirmManualPayout = async () => {
     if (!resolvingWithdrawal) return;
     const finalAddress = selectedPayoutAddress.trim() || resolvingWithdrawal.targetAddress;
 
-    const res = resolveDisputeAndManualPayout({
+    const res = await resolveDisputeAndManualPayout({
       withdrawalId: resolvingWithdrawal.id,
       resolutionNote: resolutionNoteInput,
       payoutAddress: finalAddress,
@@ -350,7 +390,6 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     });
 
     if (res.success) {
-      refreshAllData();
       showToast(
         `Спор решен. Выплата ${resolvingWithdrawal.id} отправлена на адрес ${finalAddress}.`
       );
@@ -360,12 +399,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     }
   };
 
-  // Action: Reject withdrawal and refund (modal-based)
-  const handleConfirmRejectWithdrawal = () => {
+  // Action: Reject withdrawal and refund
+  const handleConfirmRejectWithdrawal = async () => {
     if (!rejectingWithdrawal) return;
     const reason = rejectReasonInput.trim() || 'Отклонено администратором';
-    rejectWithdrawalAndRefund(rejectingWithdrawal.id, reason);
-    refreshAllData();
+    await rejectWithdrawalAndRefund(rejectingWithdrawal.id, reason);
     showToast(`Вывод ${rejectingWithdrawal.id} отклонен, средства возвращены клиенту.`);
     setRejectingWithdrawal(null);
   };
@@ -376,6 +414,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     const q = clientSearch.toLowerCase();
     return (
       u.id.toLowerCase().includes(q) ||
+      (u.clientCode || '').toLowerCase().includes(q) ||
       u.login.toLowerCase().includes(q) ||
       u.name.toLowerCase().includes(q) ||
       u.email.toLowerCase().includes(q)
@@ -387,6 +426,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     const list: Array<{
       id: string;
       clientId: string;
+      clientLabel: string;
       type: 'order' | 'withdrawal' | 'deposit';
       title: string;
       amountFormatted: string;
@@ -395,11 +435,18 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       target?: string;
     }> = [];
 
+    const labelForUid = (uid?: string) => {
+      if (!uid) return 'Гость';
+      const u = users.find((x) => x.id === uid);
+      return u ? `@${u.login} (${u.clientCode || u.id.slice(0, 6)})` : uid;
+    };
+
     orders.forEach((o) => {
-      const cId = o.userId || 'Гость';
+      const cId = o.userId || 'guest';
       list.push({
         id: o.id,
         clientId: cId,
+        clientLabel: labelForUid(o.userId),
         type: 'order',
         title: `Обмен ${o.fromAmount} ${o.fromCurrencyId.toUpperCase()} → ${o.toCurrencyId.toUpperCase()}`,
         amountFormatted: `${o.fromAmount} → ${formatCryptoAmount(o.toAmount)}`,
@@ -413,6 +460,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       list.push({
         id: w.id,
         clientId: w.userId,
+        clientLabel: labelForUid(w.userId),
         type: 'withdrawal',
         title: `Вывод ${w.currencyId.toUpperCase()}`,
         amountFormatted: `-${w.amount} ${w.currencyId.toUpperCase()}`,
@@ -426,6 +474,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       list.push({
         id: d.id,
         clientId: d.userId,
+        clientLabel: labelForUid(d.userId),
         type: 'deposit',
         title: `Депозит ${d.currencyId.toUpperCase()}`,
         amountFormatted: `+${d.amount} ${d.currencyId.toUpperCase()}`,
@@ -436,7 +485,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     });
 
     return list.sort((a, b) => b.date - a.date);
-  }, [orders, withdrawals, deposits]);
+  }, [orders, withdrawals, deposits, users]);
 
   if (!isOpen) return null;
 
@@ -456,8 +505,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     (w) => w.status === 'pending' || w.status === 'frozen_by_admin' || w.status === 'in_dispute'
   );
   const totalUnreadChats = supportThreads.reduce((sum, t) => sum + (t.unreadByAdmin || 0), 0);
-  const activeChatThread = supportThreads.find((t) => t.userId === selectedChatUserId) || supportThreads[0];
-  const activeChatUser = activeChatThread ? users.find((u) => u.id === activeChatThread.userId) : undefined;
+  const activeChatUser = activeChatThread
+    ? users.find((u) => u.id === activeChatThread.userId)
+    : undefined;
 
   return (
     <div
@@ -479,7 +529,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 Операторский терминал KryptonEX
               </h3>
               <p className="text-xs text-slate-400 mt-0.5">
-                Администрирование клиентов · Персональные реквизиты · Арбитраж · Чат поддержки
+                Cloud Firestore Live · Клиенты · Персональные кошельки · Арбитраж · Чат
               </p>
             </div>
           </div>
@@ -488,7 +538,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             {isAuthenticated && (
               <button
                 type="button"
-                onClick={handleAdminLogout}
+                onClick={handleAdminLock}
                 className="px-3 py-1.5 text-xs text-slate-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] rounded-lg transition-colors flex items-center gap-1.5"
               >
                 <LogOut className="w-3.5 h-3.5" />
@@ -515,7 +565,47 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         )}
 
         {/* Auth Gate vs Workspace */}
-        {!isAuthenticated ? (
+        {!isGoogleAdmin ? (
+          <div className="flex-1 flex items-center justify-center p-6 bg-[#05070A]/60">
+            <div className="w-full max-w-md surface-luxury rounded-2xl p-7 space-y-5 text-center">
+              <div className="w-12 h-12 rounded-xl bg-[#101520] border border-[#E2C98F]/35 flex items-center justify-center text-[#E2C98F] mx-auto">
+                <KeyRound className="w-5 h-5" />
+              </div>
+              <div className="space-y-1.5">
+                <h4 className="font-display text-base font-semibold text-white">
+                  Авторизация администратора
+                </h4>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  Для просмотра и управления клиентской базой из любого браузера войдите через Google-аккаунт администратора:{' '}
+                  <span className="font-mono text-[#E2C98F]">{ADMIN_EMAIL}</span>
+                </p>
+              </div>
+
+              {firebaseUser && (
+                <div className="p-3 rounded-xl bg-white/[0.04] border border-white/[0.08] text-xs text-slate-300">
+                  Текущая сессия: <span className="font-mono text-white">{firebaseUser.email || firebaseUser.uid}</span>
+                </div>
+              )}
+
+              {authError && (
+                <div className="p-3 rounded-xl bg-red-950/40 border border-red-500/35 text-xs text-red-300 leading-relaxed">
+                  {authError}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={handleGoogleAdminSignIn}
+                disabled={isSigningInGoogle}
+                className="w-full py-3 px-4 bg-[#E2C98F] hover:bg-[#ecd7a7] disabled:opacity-60 text-[#080B10] font-bold rounded-xl text-xs transition-colors flex items-center justify-center gap-2"
+              >
+                <span>
+                  {isSigningInGoogle ? 'Ожидание входа Google...' : `Войти через Google (${ADMIN_EMAIL})`}
+                </span>
+              </button>
+            </div>
+          </div>
+        ) : isScreenLocked ? (
           <div className="flex-1 flex items-center justify-center p-6 bg-[#05070A]/60">
             <div className="w-full max-w-sm surface-luxury rounded-2xl p-7 space-y-5 text-center">
               <div className="w-12 h-12 rounded-xl bg-[#101520] border border-[#E2C98F]/35 flex items-center justify-center text-[#E2C98F] mx-auto">
@@ -523,14 +613,14 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               </div>
               <div className="space-y-1.5">
                 <h4 className="font-display text-base font-semibold text-white">
-                  Служебная авторизация
+                  Терминал заблокирован
                 </h4>
                 <p className="text-xs text-slate-400 leading-relaxed">
-                  Доступ к управлению клиентскими счетами, выдаче кошельков и спорам защищён ключом оператора.
+                  Введите ключ оператора для продолжения работы.
                 </p>
               </div>
 
-              <form onSubmit={handleLogin} className="space-y-3 text-left">
+              <form onSubmit={handlePinUnlock} className="space-y-3 text-left">
                 <input
                   type="password"
                   value={adminPinInput}
@@ -547,7 +637,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   type="submit"
                   className="w-full py-2.5 bg-[#E2C98F] hover:bg-[#ecd7a7] text-[#080B10] font-bold rounded-xl text-xs transition-colors"
                 >
-                  Войти в терминал
+                  Разблокировать терминал
                 </button>
               </form>
             </div>
@@ -656,14 +746,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 </button>
               </div>
 
-              <button
-                type="button"
-                onClick={refreshAllData}
-                className="p-2 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-slate-300 rounded-lg text-xs transition-colors shrink-0"
-                title="Обновить все данные"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-              </button>
+              <div className="flex items-center gap-2 text-[11px] text-emerald-400 font-mono shrink-0">
+                <RefreshCw className="w-3 h-3" />
+                <span>Live Sync</span>
+              </div>
             </div>
 
             {/* TAB 1: CLIENTS */}
@@ -672,10 +758,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <h4 className="font-display text-sm font-semibold text-white">
-                      Клиентские кабинеты
+                      Клиентские кабинеты (облачный реестр)
                     </h4>
                     <p className="text-xs text-slate-400 mt-0.5">
-                      Блокировка выводов, выдача индивидуальных кошельков и быстрый переход в чат с клиентом
+                      Все пользователи, зарегистрированные с любых браузеров и устройств, отображаются здесь мгновенно
                     </p>
                   </div>
 
@@ -691,134 +777,142 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   </div>
                 </div>
 
-                <div className="space-y-3">
-                  {filteredUsers.map((client) => {
-                    const clientTxs = getClientTransactions(client.id);
-                    const assignedCount = Object.keys(client.customDepositWallets || {}).length;
+                {filteredUsers.length === 0 ? (
+                  <div className="p-12 text-center bg-[#0C1017] border border-white/[0.08] rounded-2xl text-xs text-slate-400">
+                    Зарегистрированных клиентов пока нет. Как только пользователь создаст кабинет в любом браузере, он сразу появится в этом списке.
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {filteredUsers.map((client) => {
+                      const txCount =
+                        orders.filter((o) => o.userId === client.id).length +
+                        withdrawals.filter((w) => w.userId === client.id).length +
+                        deposits.filter((d) => d.userId === client.id).length;
+                      const assignedCount = Object.keys(client.customDepositWallets || {}).length;
 
-                    return (
-                      <div
-                        key={client.id}
-                        className={`p-5 rounded-2xl border transition-colors ${
-                          client.withdrawalsFrozen
-                            ? 'bg-red-950/15 border-red-500/35'
-                            : 'bg-[#0C1017] border-white/[0.08]'
-                        }`}
-                      >
-                        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-white/[0.06]">
-                          <div className="space-y-1.5">
-                            <div className="flex flex-wrap items-center gap-2 text-xs">
-                              <span className="font-mono font-bold text-white">{client.id}</span>
-                              <span aria-hidden="true" className="text-slate-600">·</span>
-                              <span className="font-semibold text-white">{client.name}</span>
-                              <span className="font-mono text-[#E2C98F]">@{client.login}</span>
-                              <span aria-hidden="true" className="text-slate-600">·</span>
-                              <span className={client.withdrawalsFrozen ? 'text-red-400 font-medium' : 'text-emerald-400 font-medium'}>
-                                {client.withdrawalsFrozen ? 'Вывод заморожен' : 'Вывод разрешён'}
-                              </span>
-                              {assignedCount > 0 && (
-                                <>
-                                  <span aria-hidden="true" className="text-slate-600">·</span>
-                                  <span className="text-slate-300">
-                                    Личных кошельков: {assignedCount}
-                                  </span>
-                                </>
+                      return (
+                        <div
+                          key={client.id}
+                          className={`p-5 rounded-2xl border transition-colors ${
+                            client.withdrawalsFrozen
+                              ? 'bg-red-950/15 border-red-500/35'
+                              : 'bg-[#0C1017] border-white/[0.08]'
+                          }`}
+                        >
+                          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-white/[0.06]">
+                            <div className="space-y-1.5">
+                              <div className="flex flex-wrap items-center gap-2 text-xs">
+                                <span className="font-mono font-bold text-white">
+                                  {client.clientCode || client.id}
+                                </span>
+                                <span aria-hidden="true" className="text-slate-600">·</span>
+                                <span className="font-semibold text-white">{client.name}</span>
+                                <span className="font-mono text-[#E2C98F]">@{client.login}</span>
+                                <span aria-hidden="true" className="text-slate-600">·</span>
+                                <span className={client.withdrawalsFrozen ? 'text-red-400 font-medium' : 'text-emerald-400 font-medium'}>
+                                  {client.withdrawalsFrozen ? 'Вывод заморожен' : 'Вывод разрешён'}
+                                </span>
+                                {assignedCount > 0 && (
+                                  <>
+                                    <span aria-hidden="true" className="text-slate-600">·</span>
+                                    <span className="text-slate-300">
+                                      Личных кошельков: {assignedCount}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+
+                              {client.freezeReason && (
+                                <p className="text-xs text-red-300">
+                                  Причина блокировки: {client.freezeReason}
+                                </p>
                               )}
                             </div>
 
-                            {client.freezeReason && (
-                              <p className="text-xs text-red-300">
-                                Причина блокировки: {client.freezeReason}
-                              </p>
-                            )}
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-2 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setWalletTargetUserId(client.id);
-                                setActiveTab('wallets');
-                              }}
-                              className="px-3 py-1.5 bg-white/[0.05] hover:bg-white/[0.1] text-[#E2C98F] border border-white/[0.09] rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5"
-                            >
-                              <Wallet className="w-3.5 h-3.5" />
-                              <span>Выдать кошелёк</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedChatUserId(client.id);
-                                setActiveTab('chat');
-                              }}
-                              className="px-3 py-1.5 bg-white/[0.05] hover:bg-white/[0.1] text-slate-200 border border-white/[0.09] rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5"
-                            >
-                              <MessageSquare className="w-3.5 h-3.5 text-emerald-400" />
-                              <span>Чат</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedClientIdForHistory(client.id);
-                                setActiveTab('history');
-                              }}
-                              className="px-3 py-1.5 bg-white/[0.05] hover:bg-white/[0.1] text-slate-200 border border-white/[0.09] rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5"
-                            >
-                              <History className="w-3.5 h-3.5" />
-                              <span>
-                                Сделки ({clientTxs.orders.length + clientTxs.withdrawals.length + clientTxs.deposits.length})
-                              </span>
-                            </button>
-
-                            {client.withdrawalsFrozen ? (
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
                               <button
                                 type="button"
-                                onClick={() => handleUnfreeze(client.id)}
-                                className="px-3 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-[#04120C] font-bold rounded-lg text-xs transition-colors flex items-center gap-1.5"
+                                onClick={() => {
+                                  setWalletTargetUserId(client.id);
+                                  setActiveTab('wallets');
+                                }}
+                                className="px-3 py-1.5 bg-white/[0.05] hover:bg-white/[0.1] text-[#E2C98F] border border-white/[0.09] rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5"
                               >
-                                <Unlock className="w-3.5 h-3.5" />
-                                <span>Разблокировать</span>
+                                <Wallet className="w-3.5 h-3.5" />
+                                <span>Выдать кошелёк</span>
                               </button>
-                            ) : (
+
                               <button
                                 type="button"
-                                onClick={() => setFreezingUser(client)}
-                                className="px-3 py-1.5 bg-red-600/90 hover:bg-red-500 text-white font-semibold rounded-lg text-xs transition-colors flex items-center gap-1.5"
+                                onClick={() => {
+                                  setSelectedChatUserId(client.id);
+                                  setActiveTab('chat');
+                                }}
+                                className="px-3 py-1.5 bg-white/[0.05] hover:bg-white/[0.1] text-slate-200 border border-white/[0.09] rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5"
                               >
-                                <Lock className="w-3.5 h-3.5" />
-                                <span>Заморозить</span>
+                                <MessageSquare className="w-3.5 h-3.5 text-emerald-400" />
+                                <span>Чат</span>
                               </button>
-                            )}
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedClientIdForHistory(client.id);
+                                  setActiveTab('history');
+                                }}
+                                className="px-3 py-1.5 bg-white/[0.05] hover:bg-white/[0.1] text-slate-200 border border-white/[0.09] rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5"
+                              >
+                                <History className="w-3.5 h-3.5" />
+                                <span>Сделки ({txCount})</span>
+                              </button>
+
+                              {client.withdrawalsFrozen ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleUnfreeze(client.id)}
+                                  className="px-3 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-[#04120C] font-bold rounded-lg text-xs transition-colors flex items-center gap-1.5"
+                                >
+                                  <Unlock className="w-3.5 h-3.5" />
+                                  <span>Разблокировать</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setFreezingUser(client)}
+                                  className="px-3 py-1.5 bg-red-600/90 hover:bg-red-500 text-white font-semibold rounded-lg text-xs transition-colors flex items-center gap-1.5"
+                                >
+                                  <Lock className="w-3.5 h-3.5" />
+                                  <span>Заморозить</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="pt-3 flex flex-wrap items-center gap-2">
+                            <span className="text-[11px] text-slate-500 mr-1">Балансы:</span>
+                            {Object.entries(client.balances).map(([currId, amount]) => (
+                              <span
+                                key={currId}
+                                className="px-2.5 py-1 bg-[#07090D] border border-white/[0.07] rounded-lg font-mono text-xs tabular-nums"
+                              >
+                                <span className="text-slate-400 uppercase mr-1">{currId}:</span>
+                                <span className="text-white font-semibold">
+                                  {amount >= 1000 ? amount.toLocaleString('ru-RU') : amount}
+                                </span>
+                              </span>
+                            ))}
                           </div>
                         </div>
-
-                        <div className="pt-3 flex flex-wrap items-center gap-2">
-                          <span className="text-[11px] text-slate-500 mr-1">Балансы:</span>
-                          {Object.entries(client.balances).map(([currId, amount]) => (
-                            <span
-                              key={currId}
-                              className="px-2.5 py-1 bg-[#07090D] border border-white/[0.07] rounded-lg font-mono text-xs tabular-nums"
-                            >
-                              <span className="text-slate-400 uppercase mr-1">{currId}:</span>
-                              <span className="text-white font-semibold">
-                                {amount >= 1000 ? amount.toLocaleString('ru-RU') : amount}
-                              </span>
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
 
             {/* TAB 2: PERSONAL WALLET ASSIGNMENT + MASTER WALLETS */}
             {activeTab === 'wallets' && (
               <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-8">
-                {/* Block A: Issue Personal Wallet to Specific Client */}
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                   <form
                     onSubmit={handleAssignUserWallet}
@@ -829,7 +923,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         Выдать персональный адрес кошелька клиенту
                       </h4>
                       <p className="text-xs text-slate-400 mt-1">
-                        Этот адрес сразу отобразится в личном кабинете выбранного пользователя при пополнении в указанной сети.
+                        Этот адрес сразу отобразится в личном кабинете выбранного пользователя на любом его устройстве.
                       </p>
                     </div>
 
@@ -843,7 +937,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         >
                           {users.map((u) => (
                             <option key={u.id} value={u.id}>
-                              @{u.login} ({u.id})
+                              @{u.login} ({u.clientCode || u.id.slice(0, 6)})
                             </option>
                           ))}
                         </select>
@@ -897,7 +991,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
                     <button
                       type="submit"
-                      className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-[#04120C] font-bold rounded-xl text-xs transition-colors flex items-center gap-2"
+                      disabled={!walletTargetUserId}
+                      className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-[#04120C] font-bold rounded-xl text-xs transition-colors flex items-center gap-2"
                     >
                       <Plus className="w-4 h-4" />
                       <span>Назначить адрес в кабинет клиента</span>
@@ -941,7 +1036,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                               </div>
                               <button
                                 type="button"
-                                onClick={() => handleRemoveUserWallet(u.id, netId)}
+                                onClick={() => void handleRemoveUserWallet(u.id, netId)}
                                 className="p-1.5 text-slate-400 hover:text-red-400 rounded-lg hover:bg-white/[0.05] shrink-0"
                                 title="Удалить персональный адрес"
                               >
@@ -955,7 +1050,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   </div>
                 </div>
 
-                {/* Block B: Default Master Wallets + Admin Access Key */}
+                {/* Block B: Default Master Wallets + Admin PIN */}
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                   <div className="lg:col-span-8 bg-[#0C1017] border border-white/[0.08] rounded-2xl p-6 space-y-4">
                     <div>
@@ -963,7 +1058,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         Базовые Master Wallets по умолчанию
                       </h4>
                       <p className="text-xs text-slate-400 mt-0.5">
-                        Используются в обменнике и в кабинетах, если клиенту не выдан отдельный адрес.
+                        Синхронизируются через облако для всех браузеров, если клиенту не выдан индивидуальный адрес.
                       </p>
                     </div>
 
@@ -1002,9 +1097,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
                     <button
                       type="button"
-                      onClick={() => {
-                        saveMasterWallets(walletsConfig);
-                        showToast('Базовые адреса Master Wallets сохранены.');
+                      onClick={async () => {
+                        await saveMasterWallets(walletsConfig);
+                        showToast('Базовые адреса Master Wallets сохранены в облаке.');
                       }}
                       className="px-5 py-2.5 bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.12] text-white font-semibold rounded-xl text-xs transition-colors"
                     >
@@ -1012,20 +1107,20 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     </button>
                   </div>
 
-                  {/* Admin Key Settings */}
+                  {/* Admin PIN Lock Settings */}
                   <div className="lg:col-span-4 bg-[#0C1017] border border-white/[0.08] rounded-2xl p-6 space-y-4 flex flex-col justify-between">
                     <div className="space-y-3">
                       <h4 className="font-display text-sm font-semibold text-white">
-                        Ключ входа в админку
+                        Дополнительный PIN-код экрана
                       </h4>
                       <p className="text-xs text-slate-400 leading-relaxed">
-                        Вы можете задать собственный пароль/ключ для открытия этой панели по адресу <span className="font-mono text-slate-300">/#admin</span> или <span className="font-mono text-slate-300">Ctrl+Shift+A</span>.
+                        Используется при нажатии «Заблокировать» на этом устройстве. Доступ к панели открывается по <span className="font-mono text-slate-300">/#admin</span> или <span className="font-mono text-slate-300">Ctrl+Shift+A</span>.
                       </p>
                       <input
                         type="password"
                         value={newAdminPin}
                         onChange={(e) => setNewAdminPin(e.target.value)}
-                        placeholder="Новый ключ доступа"
+                        placeholder="Новый PIN-код"
                         className="w-full px-3 py-2.5 bg-[#07090D] border border-white/[0.09] rounded-xl text-xs font-mono text-white focus:outline-none focus:border-[#E2C98F]"
                       />
                     </div>
@@ -1035,11 +1130,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         if (newAdminPin.trim().length < 3) return;
                         localStorage.setItem(ADMIN_PIN_STORAGE_KEY, newAdminPin.trim());
                         setNewAdminPin('');
-                        showToast('Новый ключ входа администратора сохранён.');
+                        showToast('PIN-код блокировки экрана обновлён.');
                       }}
                       className="w-full py-2.5 bg-[#E2C98F] hover:bg-[#ecd7a7] text-[#080B10] font-bold rounded-xl text-xs transition-colors"
                     >
-                      Обновить ключ доступа
+                      Обновить PIN-код
                     </button>
                   </div>
                 </div>
@@ -1057,50 +1152,54 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     </h4>
                   </div>
 
-                  <div className="divide-y divide-white/[0.06]">
-                    {supportThreads.map((t) => {
-                      const lastMsg = t.messages[t.messages.length - 1];
-                      const isActive = activeChatThread?.userId === t.userId;
+                  {supportThreads.length === 0 ? (
+                    <div className="p-6 text-center text-xs text-slate-500">
+                      Обращений пока нет.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-white/[0.06]">
+                      {supportThreads.map((t) => {
+                        const isActive = activeChatThread?.userId === t.userId;
 
-                      return (
-                        <button
-                          key={t.userId}
-                          type="button"
-                          onClick={() => {
-                            setSelectedChatUserId(t.userId);
-                            markThreadReadByAdmin(t.userId);
-                            setSupportThreads(getAllSupportThreads());
-                          }}
-                          className={`w-full p-4 text-left transition-colors ${
-                            isActive ? 'bg-white/[0.06]' : 'hover:bg-white/[0.03]'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-semibold text-white truncate">
-                              {t.userName}{' '}
-                              <span className="font-mono text-[#E2C98F] font-normal">
-                                @{t.userLogin}
+                        return (
+                          <button
+                            key={t.userId}
+                            type="button"
+                            onClick={() => {
+                              setSelectedChatUserId(t.userId);
+                              void markThreadReadByAdmin(t.userId);
+                            }}
+                            className={`w-full p-4 text-left transition-colors ${
+                              isActive ? 'bg-white/[0.06]' : 'hover:bg-white/[0.03]'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-white truncate">
+                                {t.userName}{' '}
+                                <span className="font-mono text-[#E2C98F] font-normal">
+                                  @{t.userLogin}
+                                </span>
                               </span>
-                            </span>
-                            {t.unreadByAdmin > 0 && (
-                              <span className="font-mono text-[11px] font-bold text-emerald-400 shrink-0">
-                                +{t.unreadByAdmin}
+                              {t.unreadByAdmin > 0 && (
+                                <span className="font-mono text-[11px] font-bold text-emerald-400 shrink-0">
+                                  +{t.unreadByAdmin}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400 mt-1">
+                              <span className="truncate">{t.lastMessageText || 'Новый диалог'}</span>
+                              <span className="font-mono text-[10px] text-slate-500 shrink-0">
+                                {new Date(t.updatedAt).toLocaleTimeString('ru-RU', {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}
                               </span>
-                            )}
-                          </div>
-                          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400 mt-1">
-                            <span className="truncate">{lastMsg?.text || 'Нет сообщений'}</span>
-                            <span className="font-mono text-[10px] text-slate-500 shrink-0">
-                              {new Date(t.updatedAt).toLocaleTimeString('ru-RU', {
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })}
-                            </span>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
                 {/* Right Active Chat Pane */}
@@ -1118,7 +1217,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                             </span>
                             <span className="text-slate-600">·</span>
                             <span className="font-mono text-slate-400">
-                              {activeChatThread.userId}
+                              {activeChatUser?.clientCode || activeChatThread.userId.slice(0, 10)}
                             </span>
                           </div>
                         </div>
@@ -1138,10 +1237,12 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                           )}
                           <button
                             type="button"
-                            onClick={() => {
-                              toggleThreadResolved(activeChatThread.userId);
-                              setSupportThreads(getAllSupportThreads());
-                            }}
+                            onClick={() =>
+                              void toggleThreadResolved(
+                                activeChatThread.userId,
+                                activeChatThread.status === 'open' ? 'resolved' : 'open'
+                              )
+                            }
                             className="px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.09] text-[11px] text-slate-300 transition-colors"
                           >
                             {activeChatThread.status === 'resolved' ? 'Открыть тикет' : 'Закрыть тикет'}
@@ -1151,38 +1252,44 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
                       {/* Messages */}
                       <div className="flex-1 overflow-y-auto p-5 space-y-3">
-                        {activeChatThread.messages.map((m) => {
-                          const isOperator = m.sender === 'operator';
-                          return (
-                            <div
-                              key={m.id}
-                              className={`flex flex-col ${isOperator ? 'items-end' : 'items-start'}`}
-                            >
-                              <span className="text-[10px] text-slate-500 mb-1 px-1">
-                                {isOperator ? 'Вы (Оператор)' : activeChatThread.userName}
-                              </span>
+                        {activeChatMessages.length === 0 ? (
+                          <div className="py-12 text-center text-xs text-slate-500">
+                            Сообщений в этом диалоге пока нет.
+                          </div>
+                        ) : (
+                          activeChatMessages.map((m) => {
+                            const isOperator = m.sender === 'operator';
+                            return (
                               <div
-                                className={`max-w-[78%] rounded-2xl px-4 py-2.5 text-xs sm:text-sm leading-relaxed break-words ${
-                                  isOperator
-                                    ? 'bg-emerald-600 text-white rounded-tr-none'
-                                    : 'bg-[#111722] text-slate-200 border border-white/[0.09] rounded-tl-none'
-                                }`}
+                                key={m.id}
+                                className={`flex flex-col ${isOperator ? 'items-end' : 'items-start'}`}
                               >
-                                {m.text}
+                                <span className="text-[10px] text-slate-500 mb-1 px-1">
+                                  {isOperator ? 'Вы (Оператор)' : activeChatThread.userName}
+                                </span>
+                                <div
+                                  className={`max-w-[78%] rounded-2xl px-4 py-2.5 text-xs sm:text-sm leading-relaxed break-words ${
+                                    isOperator
+                                      ? 'bg-emerald-600 text-white rounded-tr-none'
+                                      : 'bg-[#111722] text-slate-200 border border-white/[0.09] rounded-tl-none'
+                                  }`}
+                                >
+                                  {m.text}
+                                </div>
+                                <span className="text-[10px] font-mono text-slate-500 mt-1 px-1">
+                                  {new Date(m.timestamp).toLocaleTimeString('ru-RU', {
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })}
+                                </span>
                               </div>
-                              <span className="text-[10px] font-mono text-slate-500 mt-1 px-1">
-                                {new Date(m.timestamp).toLocaleTimeString('ru-RU', {
-                                  hour: '2-digit',
-                                  minute: '2-digit',
-                                })}
-                              </span>
-                            </div>
-                          );
-                        })}
+                            );
+                          })
+                        )}
                         <div ref={chatEndRef} />
                       </div>
 
-                      {/* Quick Operator Templates (including inserting user's assigned wallet) */}
+                      {/* Quick Operator Templates */}
                       <div className="px-4 py-2 border-t border-white/[0.07] bg-[#080B10] flex items-center gap-2 overflow-x-auto">
                         <button
                           type="button"
@@ -1288,7 +1395,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                                 <span className="font-mono font-bold text-white">{w.id}</span>
                                 <span className="text-slate-600">·</span>
                                 <span className="font-mono text-[#E2C98F]">
-                                  @{client?.login || w.userId}
+                                  @{client?.login || w.userId.slice(0, 8)}
                                 </span>
                                 <span className="text-slate-600">·</span>
                                 <span
@@ -1421,7 +1528,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       Журнал операций по Client ID
                     </h4>
                     <p className="text-xs text-slate-400 mt-0.5">
-                      Все обмены, депозиты и выводы клиентов в едином реестре
+                      Все обмены, депозиты и выводы клиентов в едином облачном реестре
                     </p>
                   </div>
 
@@ -1434,7 +1541,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       <option value="all">Все клиенты ({users.length})</option>
                       {users.map((u) => (
                         <option key={u.id} value={u.id}>
-                          @{u.login} ({u.id})
+                          @{u.login} ({u.clientCode || u.id.slice(0, 6)})
                         </option>
                       ))}
                     </select>
@@ -1462,7 +1569,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       <thead>
                         <tr className="border-b border-white/[0.07] bg-[#080B10] text-slate-400 font-medium">
                           <th className="py-3 px-4">ID</th>
-                          <th className="py-3 px-4">Client ID</th>
+                          <th className="py-3 px-4">Клиент</th>
                           <th className="py-3 px-4">Операция</th>
                           <th className="py-3 px-4">Сумма</th>
                           <th className="py-3 px-4">Реквизиты</th>
@@ -1484,7 +1591,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                                 {item.id}
                               </td>
                               <td className="py-3 px-4 font-mono text-[#E2C98F]">
-                                {item.clientId}
+                                {item.clientLabel}
                               </td>
                               <td className="py-3 px-4 text-slate-300">{item.title}</td>
                               <td className="py-3 px-4 font-mono text-white tabular-nums">
@@ -1548,7 +1655,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={handleConfirmFreeze}
+                onClick={() => void handleConfirmFreeze()}
                 className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white font-bold rounded-xl text-xs"
               >
                 Подтвердить заморозку
@@ -1581,7 +1688,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={handleConfirmFreezeWithdrawal}
+                onClick={() => void handleConfirmFreezeWithdrawal()}
                 className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-[#080B10] font-bold rounded-xl text-xs"
               >
                 Заморозить и открыть спор
@@ -1614,7 +1721,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={handleConfirmRejectWithdrawal}
+                onClick={() => void handleConfirmRejectWithdrawal()}
                 className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white font-bold rounded-xl text-xs"
               >
                 Отклонить и вернуть на баланс
@@ -1696,7 +1803,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={handleConfirmManualPayout}
+                onClick={() => void handleConfirmManualPayout()}
                 className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-[#04120C] font-bold rounded-xl text-xs"
               >
                 Одобрить и выплатить

@@ -1,5 +1,6 @@
 export interface UserProfile {
-  id: string; // e.g. UID-748921
+  id: string; // Firebase UID (or legacy UID-XXXXXX)
+  clientCode?: string; // Display code e.g. UID-748921
   login: string; // Unique username/login
   email: string;
   name: string;

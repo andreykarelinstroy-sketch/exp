@@ -14,26 +14,21 @@ import {
   Plus,
   RefreshCw,
   LogOut,
-  Users,
   ExternalLink,
-  Info,
   MessageSquare,
 } from 'lucide-react';
 import { UserProfile, DepositTransaction, WithdrawalTransaction } from '../types/user';
 import { Currency } from '../types/crypto';
 import { CurrencyIcon } from './CurrencyIcon';
 import {
-  getUserDeposits,
-  getUserWithdrawals,
+  subscribeUserDeposits,
+  subscribeUserWithdrawals,
   createDeposit,
   confirmDeposit,
   createWithdrawal,
-  getAllUsers,
-  setCurrentUser,
   logoutUser,
   resolveDepositAddressForUser,
   submitDisputeReplacementAddress,
-  USERS_UPDATED_EVENT,
 } from '../services/userService';
 import { sendSupportMessage } from '../services/supportService';
 import { validateRecipientAddress } from '../utils/validators';
@@ -60,8 +55,8 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
   onOpenSupport,
 }) => {
   const [activeTab, setActiveTab] = useState<'overview' | 'deposit' | 'withdraw' | 'history'>('overview');
-  const [deposits, setDeposits] = useState<DepositTransaction[]>(() => getUserDeposits(user.id));
-  const [withdrawals, setWithdrawals] = useState<WithdrawalTransaction[]>(() => getUserWithdrawals(user.id));
+  const [deposits, setDeposits] = useState<DepositTransaction[]>([]);
+  const [withdrawals, setWithdrawals] = useState<WithdrawalTransaction[]>([]);
 
   // Deposit state
   const [depCurrencyId, setDepCurrencyId] = useState('usdt');
@@ -69,6 +64,7 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
   const [depAmount, setDepAmount] = useState('500');
   const [activeDeposit, setActiveDeposit] = useState<DepositTransaction | null>(null);
   const [depQrUrl, setDepQrUrl] = useState('');
+  const [isCreatingDeposit, setIsCreatingDeposit] = useState(false);
 
   // Real on-chain verification state
   const [inputTxHash, setInputTxHash] = useState('');
@@ -85,6 +81,7 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
   const [wthMemo, setWthMemo] = useState('');
   const [wthError, setWthError] = useState<string | null>(null);
   const [wthSuccess, setWthSuccess] = useState<string | null>(null);
+  const [isSubmittingWth, setIsSubmittingWth] = useState(false);
 
   // Dispute Address Submission State
   const [isDisputeModalOpen, setIsDisputeModalOpen] = useState(false);
@@ -94,9 +91,8 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
   const [replacementComment, setReplacementComment] = useState('');
   const [disputeSuccessMsg, setDisputeSuccessMsg] = useState<string | null>(null);
   const [disputeErrorMsg, setDisputeErrorMsg] = useState<string | null>(null);
+  const [isSubmittingDispute, setIsSubmittingDispute] = useState(false);
 
-  // Switch client modal
-  const [isSwitchingUser, setIsSwitchingUser] = useState(false);
   const [copiedItem, setCopiedItem] = useState<string | null>(null);
 
   const selectedDepCurrency = currencies.find((c) => c.id === depCurrencyId) || currencies[0];
@@ -110,33 +106,17 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
     selectedWthCurrency.networks.find((n) => n.id === wthNetworkId) || selectedWthCurrency.networks[0];
 
   const refreshHistory = () => {
-    setDeposits(getUserDeposits(user.id));
-    setWithdrawals(getUserWithdrawals(user.id));
+    // Cloud Firestore onSnapshot keeps deposits & withdrawals synced automatically
   };
 
   useEffect(() => {
-    setDeposits(getUserDeposits(user.id));
-    setWithdrawals(getUserWithdrawals(user.id));
-  }, [user]);
-
-  // Real-time sync when admin assigns wallets, freezes account, or updates balances across tabs
-  useEffect(() => {
-    const syncLatest = () => {
-      const fresh = getAllUsers().find((u) => u.id === user.id);
-      if (fresh) {
-        onUserUpdated(fresh);
-      }
-      setDeposits(getUserDeposits(user.id));
-      setWithdrawals(getUserWithdrawals(user.id));
-    };
-
-    window.addEventListener(USERS_UPDATED_EVENT, syncLatest);
-    window.addEventListener('storage', syncLatest);
+    const unsubDep = subscribeUserDeposits(user.id, setDeposits);
+    const unsubWth = subscribeUserWithdrawals(user.id, setWithdrawals);
     return () => {
-      window.removeEventListener(USERS_UPDATED_EVENT, syncLatest);
-      window.removeEventListener('storage', syncLatest);
+      unsubDep();
+      unsubWth();
     };
-  }, [user.id, onUserUpdated]);
+  }, [user.id]);
 
   // Generate QR for deposit address
   useEffect(() => {
@@ -167,35 +147,39 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
   const totalBalanceRub = totalBalanceUsd * usdToRub;
 
   // Handle Create Deposit Request (using admin-assigned personal address or master address)
-  const handleStartDeposit = (e: React.FormEvent) => {
+  const handleStartDeposit = async (e: React.FormEvent) => {
     e.preventDefault();
     const num = parseFloat(depAmount) || 0;
-    if (num <= 0) return;
+    if (num <= 0 || isCreatingDeposit) return;
 
-    const resolved = resolveDepositAddressForUser(user, selectedDepNetwork.id);
-    const dep = createDeposit(
-      user.id,
-      selectedDepCurrency.id,
-      selectedDepNetwork.id,
-      num,
-      resolved.address,
-      resolved.memo
-    );
-    setActiveDeposit(dep);
-    setInputTxHash('');
-    setTxVerificationResult(null);
-    setWeb3Error(null);
-    refreshHistory();
+    setIsCreatingDeposit(true);
+    try {
+      const resolved = resolveDepositAddressForUser(user, selectedDepNetwork.id);
+      const dep = await createDeposit(
+        user.id,
+        selectedDepCurrency.id,
+        selectedDepNetwork.id,
+        num,
+        resolved.address,
+        resolved.memo
+      );
+      setActiveDeposit(dep);
+      setInputTxHash('');
+      setTxVerificationResult(null);
+      setWeb3Error(null);
+    } finally {
+      setIsCreatingDeposit(false);
+    }
   };
 
   // Request personal deposit wallet directly from operator in Live Support Chat
-  const handleRequestPersonalWallet = () => {
-    sendSupportMessage({
+  const handleRequestPersonalWallet = async () => {
+    await sendSupportMessage({
       userId: user.id,
       userLogin: user.login,
       userName: user.name,
       sender: 'user',
-      text: `Здравствуйте! Прошу выдать персональный адрес кошелька для пополнения: ${selectedDepCurrency.symbol} (${selectedDepNetwork.name}) для кабинета ${user.id}.`,
+      text: `Здравствуйте! Прошу выдать персональный адрес кошелька для пополнения: ${selectedDepCurrency.symbol} (${selectedDepNetwork.name}) для кабинета ${user.clientCode || user.id}.`,
     });
     onOpenSupport();
   };
@@ -217,14 +201,9 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
       setTxVerificationResult(res);
 
       if (res.isValid && res.isConfirmed) {
-        const confirmed = confirmDeposit(activeDeposit.id);
+        const confirmed = await confirmDeposit(activeDeposit.id, res.txHash);
         if (confirmed) {
-          confirmed.txHash = res.txHash;
           setActiveDeposit(confirmed);
-          const all = getAllUsers();
-          const updated = all.find((u) => u.id === user.id);
-          if (updated) onUserUpdated(updated);
-          refreshHistory();
         }
       }
     } finally {
@@ -245,14 +224,9 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
 
     if (res.success && res.txHash) {
       setInputTxHash(res.txHash);
-      const confirmed = confirmDeposit(activeDeposit.id);
+      const confirmed = await confirmDeposit(activeDeposit.id, res.txHash);
       if (confirmed) {
-        confirmed.txHash = res.txHash;
         setActiveDeposit(confirmed);
-        const all = getAllUsers();
-        const updated = all.find((u) => u.id === user.id);
-        if (updated) onUserUpdated(updated);
-        refreshHistory();
       }
     } else if (res.error) {
       setWeb3Error(res.error);
@@ -260,22 +234,16 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
   };
 
   // Simulate Deposit Credit (instant test balance update)
-  const handleSimulateDepositCredit = () => {
+  const handleSimulateDepositCredit = async () => {
     if (!activeDeposit) return;
-    const confirmed = confirmDeposit(activeDeposit.id);
+    const confirmed = await confirmDeposit(activeDeposit.id);
     if (confirmed) {
       setActiveDeposit(confirmed);
-      const all = getAllUsers();
-      const updated = all.find((u) => u.id === user.id);
-      if (updated) {
-        onUserUpdated(updated);
-      }
-      refreshHistory();
     }
   };
 
   // Handle Withdrawal Request
-  const handleWithdrawalSubmit = (e: React.FormEvent) => {
+  const handleWithdrawalSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setWthError(null);
     setWthSuccess(null);
@@ -286,63 +254,63 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
       return;
     }
 
-    // Validate target address
     const val = validateRecipientAddress(wthTargetAddress, selectedWthNetwork, wthMemo);
     if (!val.isValid) {
       setWthError(val.error || 'Проверьте адрес получения');
       return;
     }
 
-    const res = createWithdrawal({
-      userId: user.id,
-      currencyId: selectedWthCurrency.id,
-      networkId: selectedWthNetwork.id,
-      amount: amountNum,
-      fee: selectedWthNetwork.withdrawalFee,
-      targetAddress: wthTargetAddress.trim(),
-      memo: wthMemo.trim() || undefined,
-    });
+    setIsSubmittingWth(true);
+    try {
+      const res = await createWithdrawal({
+        userId: user.id,
+        currencyId: selectedWthCurrency.id,
+        networkId: selectedWthNetwork.id,
+        amount: amountNum,
+        fee: selectedWthNetwork.withdrawalFee,
+        targetAddress: wthTargetAddress.trim(),
+        memo: wthMemo.trim() || undefined,
+      });
 
-    if (!res.success) {
-      setWthError(res.error || 'Ошибка при создании заявки на вывод');
-    } else {
-      setWthSuccess(`Заявка на вывод ${res.withdrawal?.id} успешно создана и передана на обработку`);
-      setWthAmount('');
-      setWthTargetAddress('');
-      setWthMemo('');
-      // Reload updated user balances
-      const all = getAllUsers();
-      const updated = all.find((u) => u.id === user.id);
-      if (updated) onUserUpdated(updated);
-      refreshHistory();
+      if (!res.success) {
+        setWthError(res.error || 'Ошибка при создании заявки на вывод');
+      } else {
+        setWthSuccess(`Заявка на вывод ${res.withdrawal?.id} успешно создана и передана на обработку`);
+        setWthAmount('');
+        setWthTargetAddress('');
+        setWthMemo('');
+      }
+    } finally {
+      setIsSubmittingWth(false);
     }
   };
 
   // Submit new address for disputed withdrawal
-  const handleSubmitDisputeAddress = (e: React.FormEvent) => {
+  const handleSubmitDisputeAddress = async (e: React.FormEvent) => {
     e.preventDefault();
     setDisputeErrorMsg(null);
-    if (!disputeTargetWithdrawal || !replacementAddr.trim()) return;
+    if (!disputeTargetWithdrawal || !replacementAddr.trim() || isSubmittingDispute) return;
 
-    const res = submitDisputeReplacementAddress({
-      withdrawalId: disputeTargetWithdrawal.id,
-      newAddress: replacementAddr.trim(),
-      memo: replacementMemo.trim() || undefined,
-      clientComment: replacementComment.trim() || undefined,
-    });
+    setIsSubmittingDispute(true);
+    try {
+      const res = await submitDisputeReplacementAddress({
+        withdrawalId: disputeTargetWithdrawal.id,
+        newAddress: replacementAddr.trim(),
+        memo: replacementMemo.trim() || undefined,
+        clientComment: replacementComment.trim() || undefined,
+      });
 
-    if (res.success) {
-      setDisputeSuccessMsg(`Новый адрес (${replacementAddr.trim()}) передан администратору для проведения ручной выплаты.`);
-      const all = getAllUsers();
-      const updated = all.find((u) => u.id === user.id);
-      if (updated) onUserUpdated(updated);
-      refreshHistory();
-      setTimeout(() => {
-        setIsDisputeModalOpen(false);
-        setDisputeSuccessMsg(null);
-      }, 2500);
-    } else {
-      setDisputeErrorMsg(res.error || 'Ошибка отправки нового адреса');
+      if (res.success) {
+        setDisputeSuccessMsg(`Новый адрес (${replacementAddr.trim()}) передан администратору для проведения ручной выплаты.`);
+        setTimeout(() => {
+          setIsDisputeModalOpen(false);
+          setDisputeSuccessMsg(null);
+        }, 2200);
+      } else {
+        setDisputeErrorMsg(res.error || 'Ошибка отправки нового адреса');
+      }
+    } finally {
+      setIsSubmittingDispute(false);
     }
   };
 
@@ -353,14 +321,6 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
     setReplacementMemo(w.providedReplacementMemo || '');
     setReplacementComment(w.clientDisputeComment || '');
     setIsDisputeModalOpen(true);
-  };
-
-  // Switch demo client
-  const handleSwitchUser = (targetUser: UserProfile) => {
-    setCurrentUser(targetUser);
-    onUserUpdated(targetUser);
-    setIsSwitchingUser(false);
-    refreshHistory();
   };
 
   return (
@@ -382,7 +342,7 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-2.5 text-xs text-slate-400 mt-1">
-                <span className="font-mono text-slate-300 font-semibold">{user.id}</span>
+                <span className="font-mono text-slate-300 font-semibold">{user.clientCode || user.id}</span>
                 <span aria-hidden="true">·</span>
                 <span>{user.verificationLevel === 'verified' ? 'Верифицирован' : 'Стандартный аккаунт'}</span>
                 {user.telegramUsername && (
@@ -398,16 +358,8 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              onClick={() => setIsSwitchingUser(true)}
-              className="px-3 py-1.5 bg-white/[0.04] hover:bg-white/[0.08] text-slate-300 hover:text-white rounded-lg text-xs font-medium transition-colors border border-white/[0.08] flex items-center gap-1.5"
-            >
-              <Users className="w-3.5 h-3.5" />
-              <span>Сменить профиль</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                logoutUser();
+              onClick={async () => {
+                await logoutUser();
                 onUserUpdated(null);
               }}
               className="px-3 py-1.5 bg-white/[0.04] hover:bg-red-950/50 text-slate-300 hover:text-red-300 rounded-lg text-xs font-medium transition-colors border border-white/[0.08] hover:border-red-500/30 flex items-center gap-1.5"
@@ -479,7 +431,7 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
             <ShieldAlert className="w-6 h-6 text-red-400 shrink-0 mt-0.5" />
             <div className="space-y-1">
               <h4 className="text-sm font-bold text-red-200">
-                {user.disputeOpen ? 'Открыт спор по транзакции вывода средств' : `Вывод средств для вашего аккаунта (${user.id}) заморожен`}
+                {user.disputeOpen ? 'Открыт спор по транзакции вывода средств' : `Вывод средств для вашего аккаунта (${user.clientCode || user.id}) заморожен`}
               </h4>
               <p className="text-xs text-red-300/80">
                 <strong>Причина:</strong> {user.freezeReason || user.disputeReason || 'Проверка источников средств службой безопасности.'}
@@ -1309,59 +1261,7 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
         </div>
       )}
 
-      {/* Switch Client Modal (For testing multiple accounts like Andrey vs Vladislav who has frozen withdrawals) */}
-      {isSwitchingUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="w-full max-w-md bg-[#0D1118] border border-slate-800 rounded-2xl p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-white">Выбор тестового клиента</h3>
-              <button
-                onClick={() => setIsSwitchingUser(false)}
-                className="text-slate-400 hover:text-white"
-              >
-                ✕
-              </button>
-            </div>
-            <p className="text-xs text-slate-400">
-              Выберите пользователя для проверки кабинета с активными выводами или кабинета с заморозкой/спором:
-            </p>
 
-            <div className="space-y-2">
-              {getAllUsers().map((u) => (
-                <button
-                  key={u.id}
-                  onClick={() => handleSwitchUser(u)}
-                  className={`w-full p-3 rounded-xl border text-left transition-colors flex items-center justify-between ${
-                    u.id === user.id
-                      ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-300'
-                      : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
-                  }`}
-                >
-                  <div>
-                    <div className="font-bold text-xs text-white flex items-center gap-2">
-                      <span>{u.name}</span>
-                      <span className="font-mono text-[11px] text-slate-400">{u.id}</span>
-                    </div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">{u.email}</div>
-                  </div>
-
-                  <div className="text-right">
-                    {u.withdrawalsFrozen ? (
-                      <span className="text-[10px] text-red-400 font-semibold px-2 py-0.5 bg-red-500/10 rounded-md">
-                        Вывод заморожен
-                      </span>
-                    ) : (
-                      <span className="text-[10px] text-emerald-400 font-semibold px-2 py-0.5 bg-emerald-500/10 rounded-md">
-                        Активен
-                      </span>
-                    )}
-                  </div>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Dispute Replacement Address Modal */}
       {isDisputeModalOpen && disputeTargetWithdrawal && (

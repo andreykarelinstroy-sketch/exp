@@ -1,247 +1,223 @@
+import {
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  User as FirebaseUser,
+} from 'firebase/auth';
+import {
+  collection,
+  deleteField,
+  doc,
+  getDoc,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
 import { UserProfile, DepositTransaction, WithdrawalTransaction } from '../types/user';
-import { ExchangeOrder } from '../types/crypto';
-import { getStoredOrders } from './orderStorage';
 import { generateTxHash } from '../utils/validators';
 import { getMasterAddressForNetwork } from './blockchainService';
-
-const USERS_STORAGE_KEY = 'kryptonex_users_v3';
-const CURRENT_USER_KEY = 'kryptonex_current_user_v3';
-const DEPOSITS_STORAGE_KEY = 'kryptonex_deposits_v2';
-const WITHDRAWALS_STORAGE_KEY = 'kryptonex_withdrawals_v2';
+import {
+  auth,
+  db,
+  googleProvider,
+  handleFirestoreError,
+  OperationType,
+  stripUndefined,
+  tsToMillis,
+} from '../firebase';
 
 export const USERS_UPDATED_EVENT = 'kryptonex-users-updated';
 
-// Lightweight deterministic credential obfuscation for test-mode local storage
-export function encodeTestPassword(password: string): string {
-  let hash = 5381;
-  for (let i = 0; i < password.length; i++) {
-    hash = (hash * 33) ^ password.charCodeAt(i);
-  }
-  return `kex_${(hash >>> 0).toString(16)}`;
+function mapUserDoc(raw: Record<string, unknown>): UserProfile {
+  return {
+    id: String(raw.id || ''),
+    clientCode: raw.clientCode ? String(raw.clientCode) : undefined,
+    login: String(raw.login || ''),
+    email: String(raw.email || ''),
+    name: String(raw.name || raw.login || 'Клиент'),
+    role: raw.role === 'admin' ? 'admin' : 'user',
+    verificationLevel: raw.verificationLevel === 'verified' ? 'verified' : 'standard',
+    withdrawalsFrozen: Boolean(raw.withdrawalsFrozen),
+    freezeReason: raw.freezeReason ? String(raw.freezeReason) : undefined,
+    frozenAt: typeof raw.frozenAt === 'number' ? raw.frozenAt : undefined,
+    disputeOpen: Boolean(raw.disputeOpen),
+    disputeReason: raw.disputeReason ? String(raw.disputeReason) : undefined,
+    disputeOpenedAt: typeof raw.disputeOpenedAt === 'number' ? raw.disputeOpenedAt : undefined,
+    disputedWithdrawalId: raw.disputedWithdrawalId ? String(raw.disputedWithdrawalId) : undefined,
+    telegramUsername: raw.telegramUsername ? String(raw.telegramUsername) : undefined,
+    balances: (raw.balances as Record<string, number>) || { usdt: 0, btc: 0, eth: 0, ton: 0, rub: 0 },
+    customDepositWallets: (raw.customDepositWallets as Record<string, string>) || {},
+    customDepositMemos: (raw.customDepositMemos as Record<string, string>) || {},
+    acceptedTermsAt: typeof raw.acceptedTermsAt === 'number' ? raw.acceptedTermsAt : undefined,
+    registeredAt: tsToMillis(raw.registeredAt),
+  };
 }
 
-const SEED_USERS: UserProfile[] = [
-  {
-    id: 'UID-849102',
-    login: 'andrey_k',
-    email: 'andreykarelinstroy@gmail.com',
-    name: 'Андрей Карелин',
-    passwordHash: encodeTestPassword('123456'),
-    role: 'user',
-    registeredAt: Date.now() - 30 * 24 * 60 * 60 * 1000,
-    acceptedTermsAt: Date.now() - 30 * 24 * 60 * 60 * 1000,
-    balances: {
-      usdt: 3450.0,
-      btc: 0.085,
-      eth: 1.25,
-      ton: 140.0,
-      rub: 125000.0,
-      sol: 5.2,
-    },
+function mapDepositDoc(raw: Record<string, unknown>): DepositTransaction {
+  return {
+    id: String(raw.id || ''),
+    userId: String(raw.userId || ''),
+    currencyId: String(raw.currencyId || ''),
+    networkId: String(raw.networkId || ''),
+    amount: Number(raw.amount || 0),
+    depositAddress: String(raw.depositAddress || ''),
+    depositMemo: raw.depositMemo ? String(raw.depositMemo) : undefined,
+    txHash: raw.txHash ? String(raw.txHash) : undefined,
+    status: (raw.status as DepositTransaction['status']) || 'pending',
+    createdAt: tsToMillis(raw.createdAt),
+    confirmedAt: raw.confirmedAt ? tsToMillis(raw.confirmedAt) : undefined,
+  };
+}
+
+function mapWithdrawalDoc(raw: Record<string, unknown>): WithdrawalTransaction {
+  return {
+    id: String(raw.id || ''),
+    userId: String(raw.userId || ''),
+    currencyId: String(raw.currencyId || ''),
+    networkId: String(raw.networkId || ''),
+    amount: Number(raw.amount || 0),
+    fee: Number(raw.fee || 0),
+    receiveAmount: Number(raw.receiveAmount || 0),
+    targetAddress: String(raw.targetAddress || ''),
+    originalTargetAddress: raw.originalTargetAddress ? String(raw.originalTargetAddress) : undefined,
+    memo: raw.memo ? String(raw.memo) : undefined,
+    status: (raw.status as WithdrawalTransaction['status']) || 'pending',
+    freezeReason: raw.freezeReason ? String(raw.freezeReason) : undefined,
+    disputeResolutionNote: raw.disputeResolutionNote ? String(raw.disputeResolutionNote) : undefined,
+    providedReplacementAddress: raw.providedReplacementAddress ? String(raw.providedReplacementAddress) : undefined,
+    providedReplacementMemo: raw.providedReplacementMemo ? String(raw.providedReplacementMemo) : undefined,
+    clientDisputeComment: raw.clientDisputeComment ? String(raw.clientDisputeComment) : undefined,
+    replacementSubmittedAt: typeof raw.replacementSubmittedAt === 'number' ? raw.replacementSubmittedAt : undefined,
+    resolvedByAdmin: typeof raw.resolvedByAdmin === 'boolean' ? raw.resolvedByAdmin : undefined,
+    resolvedAt: typeof raw.resolvedAt === 'number' ? raw.resolvedAt : undefined,
+    payoutTxHash: raw.payoutTxHash ? String(raw.payoutTxHash) : undefined,
+    createdAt: tsToMillis(raw.createdAt),
+    updatedAt: tsToMillis(raw.updatedAt),
+  };
+}
+
+function sanitizeLogin(raw: string): string {
+  const cleaned = raw.trim().replace(/[^a-zA-Z0-9._-]/g, '_');
+  if (cleaned.length >= 3) return cleaned.slice(0, 48);
+  return `user_${Math.floor(1000 + Math.random() * 9000)}`;
+}
+
+function makeClientCode(): string {
+  return `UID-${Math.floor(100000 + Math.random() * 900000)}`;
+}
+
+export async function fetchUserProfile(uid: string): Promise<UserProfile | null> {
+  const path = `users/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid));
+    if (!snap.exists()) return null;
+    return mapUserDoc(snap.data());
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function createCloudUserProfile(params: {
+  firebaseUser: FirebaseUser;
+  login: string;
+  acceptedTerms: boolean;
+  verificationLevel?: 'standard' | 'verified';
+}): Promise<UserProfile> {
+  const { firebaseUser, login, acceptedTerms, verificationLevel = 'standard' } = params;
+  const cleanLogin = login.trim();
+  const clientCode = makeClientCode();
+  const now = Date.now();
+  const email = firebaseUser.email || `${cleanLogin.toLowerCase()}@kryptonex.app`;
+  const displayName = firebaseUser.displayName || cleanLogin;
+
+  const docData = {
+    id: firebaseUser.uid,
+    clientCode,
+    login: cleanLogin,
+    name: displayName,
+    email,
+    role: 'user' as const,
+    verificationLevel,
     withdrawalsFrozen: false,
     disputeOpen: false,
-    telegramUsername: '@andrey_karelin',
-    verificationLevel: 'verified',
-    customDepositWallets: {
-      'usdt-trc20': 'TYDZSZwGLHGtZ2q2P7JuS7and83Pfqprnd',
-    },
-  },
-  {
-    id: 'UID-419205',
-    login: 'vlad_trader',
-    email: 'vladislav.trader@mail.ru',
-    name: 'Владислав Смирнов',
-    passwordHash: encodeTestPassword('123456'),
-    role: 'user',
-    registeredAt: Date.now() - 12 * 24 * 60 * 60 * 1000,
-    acceptedTermsAt: Date.now() - 12 * 24 * 60 * 60 * 1000,
     balances: {
-      usdt: 8200.0,
-      btc: 0.12,
-      rub: 0.0,
+      usdt: 0,
+      btc: 0,
+      eth: 0,
+      ton: 0,
+      rub: 0,
     },
-    withdrawalsFrozen: true,
-    freezeReason: 'Подозрительный депозит из миксера (AML 78%). Ожидает проверки происхождения средств.',
-    frozenAt: Date.now() - 2 * 24 * 60 * 60 * 1000,
-    disputeOpen: true,
-    disputeReason: 'Клиент оспаривает блокировку вывода $8,200 USDT. Загружены чеки с P2P биржи Bybit.',
-    disputeOpenedAt: Date.now() - 36 * 60 * 60 * 1000,
-    disputedWithdrawalId: 'WTH-39201',
-    telegramUsername: '@vlad_smirnov_crypto',
-    verificationLevel: 'standard',
-  },
-  {
-    id: 'UID-612984',
-    login: 'olga_invest',
-    email: 'olga.invest@gmail.com',
-    name: 'Ольга Морозова',
-    passwordHash: encodeTestPassword('123456'),
-    role: 'user',
-    registeredAt: Date.now() - 5 * 24 * 60 * 60 * 1000,
-    acceptedTermsAt: Date.now() - 5 * 24 * 60 * 60 * 1000,
-    balances: {
-      usdt: 1250.0,
-      ton: 85.0,
-      rub: 45000.0,
-    },
-    withdrawalsFrozen: false,
-    disputeOpen: false,
-    verificationLevel: 'verified',
-  },
-];
+    customDepositWallets: {},
+    customDepositMemos: {},
+    acceptedTermsAt: acceptedTerms ? now : now,
+    registeredAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
 
-const SEED_DEPOSITS: DepositTransaction[] = [
-  {
-    id: 'DEP-81920',
-    userId: 'UID-849102',
-    currencyId: 'usdt',
-    networkId: 'usdt-trc20',
-    amount: 1500,
-    depositAddress: 'TYDZSZwGLHGtZ2q2P7JuS7and83Pfqprnd',
-    txHash: '0x8f7a93c4b12d5e6a7c8b9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0',
-    status: 'confirmed',
-    createdAt: Date.now() - 3 * 24 * 60 * 60 * 1000,
-    confirmedAt: Date.now() - 3 * 24 * 60 * 60 * 1000 + 120000,
-  },
-  {
-    id: 'DEP-49102',
-    userId: 'UID-419205',
-    currencyId: 'usdt',
-    networkId: 'usdt-trc20',
-    amount: 8200,
-    depositAddress: 'TLx9B28zQ9xWpX8qG7L2m8vN3b7Z5a4C1x',
-    txHash: '0x4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f08f7a93c4b12d5e6a7c8b9d0e1f2a3b',
-    status: 'confirmed',
-    createdAt: Date.now() - 2 * 24 * 60 * 60 * 1000,
-    confirmedAt: Date.now() - 2 * 24 * 60 * 60 * 1000 + 180000,
-  },
-];
-
-const SEED_WITHDRAWALS: WithdrawalTransaction[] = [
-  {
-    id: 'WTH-39201',
-    userId: 'UID-419205',
-    currencyId: 'usdt',
-    networkId: 'usdt-trc20',
-    amount: 5000,
-    fee: 1.5,
-    receiveAmount: 4998.5,
-    targetAddress: 'TPgK8m2vN3b7Z5a4C1xTLx9B28zQ9xWpX8',
-    status: 'in_dispute',
-    freezeReason: 'Вывод приостановлен администратором (AML 78%). Требуется предоставить чистый кошелек или карту РФ.',
-    providedReplacementAddress: 'TNo9B28zQ9xWpX8qG7L2m8vN3b7Z5a4C99',
-    providedReplacementMemo: '',
-    clientDisputeComment: 'Предоставляю чистый верифицированный адрес кошелька TRC-20 с биржи OKX взамен заблокированного.',
-    replacementSubmittedAt: Date.now() - 6 * 60 * 60 * 1000,
-    createdAt: Date.now() - 36 * 60 * 60 * 1000,
-    updatedAt: Date.now() - 6 * 60 * 60 * 1000,
-  },
-  {
-    id: 'WTH-74819',
-    userId: 'UID-849102',
-    currencyId: 'rub',
-    networkId: 'rub-sbp',
-    amount: 50000,
-    fee: 50,
-    receiveAmount: 49950,
-    targetAddress: '+7 (999) 782-94-11',
-    status: 'completed',
-    payoutTxHash: '0xSBP-49182941029418241',
-    createdAt: Date.now() - 5 * 24 * 60 * 60 * 1000,
-    updatedAt: Date.now() - 5 * 24 * 60 * 60 * 1000 + 300000,
-  },
-];
-
-function notifyUsersChanged(): void {
-  window.dispatchEvent(new CustomEvent(USERS_UPDATED_EVENT));
+  try {
+    await setDoc(doc(db, 'users', firebaseUser.uid), docData);
+    return {
+      ...docData,
+      registeredAt: now,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `users/${firebaseUser.uid}`);
+  }
 }
 
-export function getAllUsers(): UserProfile[] {
+export async function signInWithGoogleCabinet(): Promise<{
+  success: boolean;
+  firebaseUser?: FirebaseUser;
+  profile?: UserProfile | null;
+  error?: string;
+}> {
   try {
-    const raw = localStorage.getItem(USERS_STORAGE_KEY);
-    if (!raw) {
-      localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(SEED_USERS));
-      return SEED_USERS;
+    const cred = await signInWithPopup(auth, googleProvider);
+    const existing = await fetchUserProfile(cred.user.uid);
+    return {
+      success: true,
+      firebaseUser: cred.user,
+      profile: existing,
+    };
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/popup-closed-by-user') {
+      return { success: false, error: 'Окно авторизации Google было закрыто.' };
     }
-    const parsed: UserProfile[] = JSON.parse(raw);
-    return parsed.map((u) => ({
-      ...u,
-      login: u.login || u.email?.split('@')[0] || u.id.toLowerCase(),
-    }));
-  } catch {
-    return SEED_USERS;
-  }
-}
-
-export function saveAllUsers(users: UserProfile[]): void {
-  try {
-    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(users));
-    notifyUsersChanged();
-  } catch (e) {
-    console.error('Failed to save users', e);
-  }
-}
-
-export function getUserById(userId: string): UserProfile | null {
-  const users = getAllUsers();
-  return users.find((u) => u.id === userId) || null;
-}
-
-export function saveUser(user: UserProfile): void {
-  const users = getAllUsers();
-  const idx = users.findIndex((u) => u.id === user.id);
-  if (idx >= 0) {
-    users[idx] = user;
-  } else {
-    users.unshift(user);
-  }
-  saveAllUsers(users);
-
-  const cur = getCurrentUser();
-  if (cur && cur.id === user.id) {
-    setCurrentUser(user);
-  }
-}
-
-export function getCurrentUser(): UserProfile | null {
-  try {
-    const raw = localStorage.getItem(CURRENT_USER_KEY);
-    if (!raw) return null;
-    const parsed: UserProfile = JSON.parse(raw);
-    // Always sync with latest record in users list (so admin wallet assignments / freezes apply live)
-    const fresh = getAllUsers().find((u) => u.id === parsed.id);
-    return fresh || parsed;
-  } catch {
-    return null;
-  }
-}
-
-export function setCurrentUser(user: UserProfile | null): void {
-  try {
-    if (!user) {
-      localStorage.removeItem(CURRENT_USER_KEY);
-    } else {
-      localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(user));
+    if (code === 'auth/unauthorized-domain') {
+      return {
+        success: false,
+        error:
+          'Этот домен пока не добавлен в Firebase Console (Authentication → Settings → Authorized domains).',
+      };
     }
-    notifyUsersChanged();
-  } catch (e) {
-    console.error('Failed to set current user', e);
+    const msg = err instanceof Error ? err.message : 'Ошибка авторизации через Google';
+    return { success: false, error: msg };
   }
 }
 
-export function registerUserWithCredentials(params: {
+export async function registerUserWithCredentials(params: {
   login: string;
   password: string;
   confirmPassword: string;
   acceptedTerms: boolean;
-}): { success: boolean; user?: UserProfile; error?: string } {
+}): Promise<{ success: boolean; user?: UserProfile; error?: string }> {
   const cleanLogin = params.login.trim();
 
   if (cleanLogin.length < 3) {
     return { success: false, error: 'Логин должен содержать минимум 3 символа' };
   }
   if (!/^[a-zA-Z0-9._-]+$/.test(cleanLogin)) {
-    return { success: false, error: 'Логин может содержать только латинские буквы, цифры и символы . _ -' };
+    return {
+      success: false,
+      error: 'Логин может содержать только латинские буквы, цифры и символы . _ -',
+    };
   }
   if (params.password.length < 6) {
     return { success: false, error: 'Пароль должен содержать минимум 6 символов' };
@@ -253,106 +229,234 @@ export function registerUserWithCredentials(params: {
     return { success: false, error: 'Необходимо подтвердить согласие с правилами сервиса' };
   }
 
-  const users = getAllUsers();
-  const duplicate = users.find((u) => u.login.toLowerCase() === cleanLogin.toLowerCase());
-  if (duplicate) {
-    return { success: false, error: 'Этот логин уже занят. Выберите другой.' };
+  const syntheticEmail = `${cleanLogin.toLowerCase()}@kryptonex.app`;
+
+  try {
+    const cred = await createUserWithEmailAndPassword(auth, syntheticEmail, params.password);
+    const profile = await createCloudUserProfile({
+      firebaseUser: cred.user,
+      login: cleanLogin,
+      acceptedTerms: params.acceptedTerms,
+      verificationLevel: 'standard',
+    });
+    return { success: true, user: profile };
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/operation-not-allowed') {
+      return {
+        success: false,
+        error:
+          'Регистрация по логину и паролю ещё не включена в Firebase Console (Authentication → Sign-in method → Email/Password). Войдите в 1 клик через Google выше или включите Email/Password.',
+      };
+    }
+    if (code === 'auth/email-already-in-use') {
+      return { success: false, error: 'Этот логин уже занят. Выберите другой или войдите.' };
+    }
+    if (code === 'auth/weak-password') {
+      return { success: false, error: 'Пароль должен содержать минимум 6 символов.' };
+    }
+    if (code === 'auth/unauthorized-domain') {
+      return {
+        success: false,
+        error:
+          'Домен не добавлен в Firebase Console (Authentication → Settings → Authorized domains).',
+      };
+    }
+    const msg = err instanceof Error ? err.message : 'Ошибка регистрации';
+    return { success: false, error: msg };
   }
-
-  const num = Math.floor(100000 + Math.random() * 900000);
-  const newUser: UserProfile = {
-    id: `UID-${num}`,
-    login: cleanLogin,
-    email: `${cleanLogin.toLowerCase()}@kryptonex.user`,
-    name: cleanLogin,
-    passwordHash: encodeTestPassword(params.password),
-    role: 'user',
-    registeredAt: Date.now(),
-    acceptedTermsAt: Date.now(),
-    balances: {
-      usdt: 0,
-      btc: 0,
-      eth: 0,
-      ton: 0,
-      rub: 0,
-    },
-    withdrawalsFrozen: false,
-    disputeOpen: false,
-    verificationLevel: 'standard',
-    customDepositWallets: {},
-  };
-
-  users.unshift(newUser);
-  saveAllUsers(users);
-  setCurrentUser(newUser);
-  return { success: true, user: newUser };
 }
 
-export function loginUserWithCredentials(
+export async function loginUserWithCredentials(
   loginOrEmail: string,
   password: string
-): { success: boolean; user?: UserProfile; error?: string } {
-  const query = loginOrEmail.trim().toLowerCase();
-  if (!query || !password) {
+): Promise<{ success: boolean; user?: UserProfile; error?: string }> {
+  const queryText = loginOrEmail.trim().toLowerCase();
+  if (!queryText || !password) {
     return { success: false, error: 'Введите логин и пароль' };
   }
 
-  const users = getAllUsers();
-  const found = users.find(
-    (u) =>
-      u.login.toLowerCase() === query ||
-      u.email.toLowerCase() === query ||
-      u.id.toLowerCase() === query
+  const emailToSignIn = queryText.includes('@') ? queryText : `${queryText}@kryptonex.app`;
+
+  try {
+    const cred = await signInWithEmailAndPassword(auth, emailToSignIn, password);
+    let profile = await fetchUserProfile(cred.user.uid);
+    if (!profile) {
+      profile = await createCloudUserProfile({
+        firebaseUser: cred.user,
+        login: sanitizeLogin(queryText.split('@')[0]),
+        acceptedTerms: true,
+        verificationLevel: 'standard',
+      });
+    }
+    return { success: true, user: profile };
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/operation-not-allowed') {
+      return {
+        success: false,
+        error:
+          'Вход по логину и паролю ещё не включён в Firebase Console (Authentication → Sign-in method → Email/Password). Используйте вход через Google выше.',
+      };
+    }
+    if (
+      code === 'auth/invalid-credential' ||
+      code === 'auth/wrong-password' ||
+      code === 'auth/user-not-found'
+    ) {
+      return { success: false, error: 'Неверный логин или пароль' };
+    }
+    const msg = err instanceof Error ? err.message : 'Ошибка входа';
+    return { success: false, error: msg };
+  }
+}
+
+export async function logoutUser(): Promise<void> {
+  try {
+    await signOut(auth);
+  } catch (err) {
+    console.error('Failed to sign out', err);
+  }
+}
+
+// ----------------- SUBSCRIPTIONS -----------------
+
+export function subscribeUserProfile(
+  uid: string,
+  onUpdate: (user: UserProfile | null) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const path = `users/${uid}`;
+  return onSnapshot(
+    doc(db, 'users', uid),
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate(null);
+      } else {
+        onUpdate(mapUserDoc(snap.data()));
+      }
+    },
+    (err) => {
+      if (onError) onError(err);
+      else handleFirestoreError(err, OperationType.GET, path);
+    }
   );
-
-  if (!found) {
-    return { success: false, error: 'Аккаунт с таким логином не найден' };
-  }
-
-  if (found.passwordHash && found.passwordHash !== encodeTestPassword(password)) {
-    return { success: false, error: 'Неверный пароль' };
-  }
-
-  setCurrentUser(found);
-  return { success: true, user: found };
 }
 
-export function logoutUser(): void {
-  setCurrentUser(null);
+export function subscribeUserDeposits(
+  userId: string,
+  onUpdate: (deposits: DepositTransaction[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const q = query(
+    collection(db, 'deposits'),
+    where('userId', '==', userId),
+    limit(50)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapDepositDoc(d.data()))
+        .sort((a, b) => b.createdAt - a.createdAt);
+      onUpdate(list);
+    },
+    (err) => {
+      if (onError) onError(err);
+      else handleFirestoreError(err, OperationType.LIST, 'deposits');
+    }
+  );
 }
 
-// ----------------- ADMIN WALLET ASSIGNMENT FOR USER -----------------
-
-export function assignUserDepositWallet(params: {
-  userId: string;
-  networkId: string;
-  address: string;
-  memo?: string;
-}): UserProfile | null {
-  const user = getUserById(params.userId);
-  if (!user) return null;
-
-  const wallets = { ...(user.customDepositWallets || {}) };
-  const memos = { ...(user.customDepositMemos || {}) };
-
-  const cleanAddress = params.address.trim();
-  if (cleanAddress) {
-    wallets[params.networkId] = cleanAddress;
-  } else {
-    delete wallets[params.networkId];
-  }
-
-  if (params.memo && params.memo.trim()) {
-    memos[params.networkId] = params.memo.trim();
-  } else {
-    delete memos[params.networkId];
-  }
-
-  user.customDepositWallets = wallets;
-  user.customDepositMemos = memos;
-  saveUser(user);
-  return user;
+export function subscribeUserWithdrawals(
+  userId: string,
+  onUpdate: (withdrawals: WithdrawalTransaction[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const q = query(
+    collection(db, 'withdrawals'),
+    where('userId', '==', userId),
+    limit(50)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapWithdrawalDoc(d.data()))
+        .sort((a, b) => b.createdAt - a.createdAt);
+      onUpdate(list);
+    },
+    (err) => {
+      if (onError) onError(err);
+      else handleFirestoreError(err, OperationType.LIST, 'withdrawals');
+    }
+  );
 }
+
+export function subscribeAllUsersForAdmin(
+  onUpdate: (users: UserProfile[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const q = query(
+    collection(db, 'users'),
+    orderBy('registeredAt', 'desc'),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onUpdate(snap.docs.map((d) => mapUserDoc(d.data())));
+    },
+    (err) => {
+      if (onError) onError(err);
+      else handleFirestoreError(err, OperationType.LIST, 'users');
+    }
+  );
+}
+
+export function subscribeAllDepositsForAdmin(
+  onUpdate: (deposits: DepositTransaction[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const q = query(
+    collection(db, 'deposits'),
+    orderBy('createdAt', 'desc'),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onUpdate(snap.docs.map((d) => mapDepositDoc(d.data())));
+    },
+    (err) => {
+      if (onError) onError(err);
+      else handleFirestoreError(err, OperationType.LIST, 'deposits');
+    }
+  );
+}
+
+export function subscribeAllWithdrawalsForAdmin(
+  onUpdate: (withdrawals: WithdrawalTransaction[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const q = query(
+    collection(db, 'withdrawals'),
+    orderBy('createdAt', 'desc'),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onUpdate(snap.docs.map((d) => mapWithdrawalDoc(d.data())));
+    },
+    (err) => {
+      if (onError) onError(err);
+      else handleFirestoreError(err, OperationType.LIST, 'withdrawals');
+    }
+  );
+}
+
+// ----------------- WALLET RESOLUTION & ADMIN ASSIGNMENT -----------------
 
 export function resolveDepositAddressForUser(
   user: UserProfile,
@@ -369,121 +473,149 @@ export function resolveDepositAddressForUser(
     };
   }
 
+  const codeSuffix = (user.clientCode || user.id).slice(-4);
   return {
     address: getMasterAddressForNetwork(networkId),
-    memo: `ID-${user.id.slice(-4)}`,
+    memo: `ID-${codeSuffix}`,
     isPersonal: false,
   };
 }
 
+export async function assignUserDepositWallet(params: {
+  userId: string;
+  networkId: string;
+  address: string;
+  memo?: string;
+}): Promise<UserProfile | null> {
+  const path = `users/${params.userId}`;
+  try {
+    const snap = await getDoc(doc(db, 'users', params.userId));
+    if (!snap.exists()) return null;
+
+    const user = mapUserDoc(snap.data());
+    const wallets = { ...(user.customDepositWallets || {}) };
+    const memos = { ...(user.customDepositMemos || {}) };
+
+    const cleanAddress = params.address.trim();
+    if (cleanAddress) {
+      wallets[params.networkId] = cleanAddress;
+    } else {
+      delete wallets[params.networkId];
+    }
+
+    if (params.memo && params.memo.trim()) {
+      memos[params.networkId] = params.memo.trim();
+    } else {
+      delete memos[params.networkId];
+    }
+
+    await updateDoc(doc(db, 'users', params.userId), {
+      customDepositWallets: wallets,
+      customDepositMemos: memos,
+      updatedAt: serverTimestamp(),
+    });
+
+    return {
+      ...user,
+      customDepositWallets: wallets,
+      customDepositMemos: memos,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 // ----------------- DEPOSITS -----------------
 
-export function getAllDeposits(): DepositTransaction[] {
-  try {
-    const raw = localStorage.getItem(DEPOSITS_STORAGE_KEY);
-    if (!raw) {
-      localStorage.setItem(DEPOSITS_STORAGE_KEY, JSON.stringify(SEED_DEPOSITS));
-      return SEED_DEPOSITS;
-    }
-    return JSON.parse(raw);
-  } catch {
-    return SEED_DEPOSITS;
-  }
-}
-
-export function saveAllDeposits(deposits: DepositTransaction[]): void {
-  try {
-    localStorage.setItem(DEPOSITS_STORAGE_KEY, JSON.stringify(deposits));
-    notifyUsersChanged();
-  } catch (e) {
-    console.error('Failed to save deposits', e);
-  }
-}
-
-export function getUserDeposits(userId: string): DepositTransaction[] {
-  return getAllDeposits().filter((d) => d.userId === userId);
-}
-
-export function createDeposit(
+export async function createDeposit(
   userId: string,
   currencyId: string,
   networkId: string,
   amount: number,
   depositAddress: string,
   depositMemo?: string
-): DepositTransaction {
+): Promise<DepositTransaction> {
   const num = Math.floor(10000 + Math.random() * 90000);
-  const newDeposit: DepositTransaction = {
-    id: `DEP-${num}`,
+  const id = `DEP-${num}-${Date.now().toString(36).slice(-4)}`;
+  const path = `deposits/${id}`;
+
+  const payload = stripUndefined({
+    id,
     userId,
     currencyId,
     networkId,
     amount,
     depositAddress,
-    depositMemo,
-    status: 'pending',
-    createdAt: Date.now(),
-  };
+    depositMemo: depositMemo || undefined,
+    status: 'pending' as const,
+    createdAt: serverTimestamp(),
+  });
 
-  const all = getAllDeposits();
-  all.unshift(newDeposit);
-  saveAllDeposits(all);
-  return newDeposit;
+  try {
+    await setDoc(doc(db, 'deposits', id), payload);
+    return {
+      id,
+      userId,
+      currencyId,
+      networkId,
+      amount,
+      depositAddress,
+      depositMemo,
+      status: 'pending',
+      createdAt: Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
 }
 
-export function confirmDeposit(depositId: string): DepositTransaction | null {
-  const all = getAllDeposits();
-  const idx = all.findIndex((d) => d.id === depositId);
-  if (idx === -1) return null;
+export async function confirmDeposit(
+  depositId: string,
+  customTxHash?: string
+): Promise<DepositTransaction | null> {
+  const depPath = `deposits/${depositId}`;
+  try {
+    const depSnap = await getDoc(doc(db, 'deposits', depositId));
+    if (!depSnap.exists()) return null;
 
-  const dep = all[idx];
-  if (dep.status === 'confirmed') return dep;
+    const dep = mapDepositDoc(depSnap.data());
+    if (dep.status === 'confirmed') return dep;
 
-  dep.status = 'confirmed';
-  dep.confirmedAt = Date.now();
-  dep.txHash = generateTxHash(dep.networkId);
-  all[idx] = dep;
-  saveAllDeposits(all);
+    const txHash = customTxHash || generateTxHash(dep.networkId);
 
-  const user = getUserById(dep.userId);
-  if (user) {
-    const currentBal = user.balances[dep.currencyId] || 0;
-    user.balances[dep.currencyId] = currentBal + dep.amount;
-    saveUser(user);
+    await updateDoc(doc(db, 'deposits', depositId), {
+      status: 'confirmed',
+      txHash,
+      confirmedAt: serverTimestamp(),
+    });
+
+    const userSnap = await getDoc(doc(db, 'users', dep.userId));
+    if (userSnap.exists()) {
+      const user = mapUserDoc(userSnap.data());
+      const nextBalances = {
+        ...user.balances,
+        [dep.currencyId]: (user.balances[dep.currencyId] || 0) + dep.amount,
+      };
+      await updateDoc(doc(db, 'users', dep.userId), {
+        balances: nextBalances,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    return {
+      ...dep,
+      status: 'confirmed',
+      txHash,
+      confirmedAt: Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, depPath);
   }
-
-  return dep;
 }
 
 // ----------------- WITHDRAWALS -----------------
 
-export function getAllWithdrawals(): WithdrawalTransaction[] {
-  try {
-    const raw = localStorage.getItem(WITHDRAWALS_STORAGE_KEY);
-    if (!raw) {
-      localStorage.setItem(WITHDRAWALS_STORAGE_KEY, JSON.stringify(SEED_WITHDRAWALS));
-      return SEED_WITHDRAWALS;
-    }
-    return JSON.parse(raw);
-  } catch {
-    return SEED_WITHDRAWALS;
-  }
-}
-
-export function saveAllWithdrawals(withdrawals: WithdrawalTransaction[]): void {
-  try {
-    localStorage.setItem(WITHDRAWALS_STORAGE_KEY, JSON.stringify(withdrawals));
-    notifyUsersChanged();
-  } catch (e) {
-    console.error('Failed to save withdrawals', e);
-  }
-}
-
-export function getUserWithdrawals(userId: string): WithdrawalTransaction[] {
-  return getAllWithdrawals().filter((w) => w.userId === userId);
-}
-
-export function createWithdrawal(params: {
+export async function createWithdrawal(params: {
   userId: string;
   currencyId: string;
   networkId: string;
@@ -491,10 +623,10 @@ export function createWithdrawal(params: {
   fee: number;
   targetAddress: string;
   memo?: string;
-}): { success: boolean; withdrawal?: WithdrawalTransaction; error?: string } {
+}): Promise<{ success: boolean; withdrawal?: WithdrawalTransaction; error?: string }> {
   const { userId, currencyId, networkId, amount, fee, targetAddress, memo } = params;
 
-  const user = getUserById(userId);
+  const user = await fetchUserProfile(userId);
   if (!user) {
     return { success: false, error: 'Пользователь не найден' };
   }
@@ -521,248 +653,289 @@ export function createWithdrawal(params: {
     return { success: false, error: 'Сумма вывода должна превышать комиссию сети' };
   }
 
-  user.balances[currencyId] = currentBal - amount;
-  saveUser(user);
-
-  const num = Math.floor(10000 + Math.random() * 90000);
-  const withdrawal: WithdrawalTransaction = {
-    id: `WTH-${num}`,
-    userId,
-    currencyId,
-    networkId,
-    amount,
-    fee,
-    receiveAmount,
-    targetAddress,
-    memo,
-    status: 'pending',
-    createdAt: Date.now(),
-    updatedAt: Date.now(),
+  const nextBalances = {
+    ...user.balances,
+    [currencyId]: currentBal - amount,
   };
 
-  const all = getAllWithdrawals();
-  all.unshift(withdrawal);
-  saveAllWithdrawals(all);
+  try {
+    await updateDoc(doc(db, 'users', userId), {
+      balances: nextBalances,
+      updatedAt: serverTimestamp(),
+    });
 
-  return { success: true, withdrawal };
+    const num = Math.floor(10000 + Math.random() * 90000);
+    const id = `WTH-${num}-${Date.now().toString(36).slice(-4)}`;
+    const now = Date.now();
+
+    const payload = stripUndefined({
+      id,
+      userId,
+      currencyId,
+      networkId,
+      amount,
+      fee,
+      receiveAmount,
+      targetAddress,
+      memo: memo || undefined,
+      status: 'pending' as const,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await setDoc(doc(db, 'withdrawals', id), payload);
+
+    return {
+      success: true,
+      withdrawal: {
+        id,
+        userId,
+        currencyId,
+        networkId,
+        amount,
+        fee,
+        receiveAmount,
+        targetAddress,
+        memo,
+        status: 'pending',
+        createdAt: now,
+        updatedAt: now,
+      },
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'withdrawals');
+  }
 }
 
 // ----------------- ADMIN CONTROLS -----------------
 
-export function freezeUserWithdrawals(userId: string, reason: string): UserProfile | null {
-  const user = getUserById(userId);
-  if (!user) return null;
+export async function freezeUserWithdrawals(
+  userId: string,
+  reason: string,
+  existingWithdrawals: WithdrawalTransaction[] = []
+): Promise<void> {
+  const now = Date.now();
+  try {
+    await updateDoc(doc(db, 'users', userId), {
+      withdrawalsFrozen: true,
+      freezeReason: reason,
+      frozenAt: now,
+      disputeOpen: true,
+      disputeReason: `Заморозка выводов: ${reason}`,
+      disputeOpenedAt: now,
+      updatedAt: serverTimestamp(),
+    });
 
-  user.withdrawalsFrozen = true;
-  user.freezeReason = reason;
-  user.frozenAt = Date.now();
-  user.disputeOpen = true;
-  user.disputeReason = `Заморозка выводов: ${reason}`;
-  user.disputeOpenedAt = Date.now();
-  saveUser(user);
-
-  const withdrawals = getAllWithdrawals();
-  let changed = false;
-  withdrawals.forEach((w) => {
-    if (w.userId === userId && w.status === 'pending') {
-      w.status = 'frozen_by_admin';
-      w.freezeReason = reason;
-      w.updatedAt = Date.now();
-      changed = true;
-    }
-  });
-  if (changed) {
-    saveAllWithdrawals(withdrawals);
+    const pendingForUser = existingWithdrawals.filter(
+      (w) => w.userId === userId && w.status === 'pending'
+    );
+    await Promise.all(
+      pendingForUser.map((w) =>
+        updateDoc(doc(db, 'withdrawals', w.id), {
+          status: 'frozen_by_admin',
+          freezeReason: reason,
+          updatedAt: serverTimestamp(),
+        })
+      )
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${userId}`);
   }
-
-  return user;
 }
 
-export function unfreezeUserWithdrawals(userId: string): UserProfile | null {
-  const user = getUserById(userId);
-  if (!user) return null;
+export async function unfreezeUserWithdrawals(
+  userId: string,
+  existingWithdrawals: WithdrawalTransaction[] = []
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'users', userId), {
+      withdrawalsFrozen: false,
+      freezeReason: deleteField(),
+      frozenAt: deleteField(),
+      updatedAt: serverTimestamp(),
+    });
 
-  user.withdrawalsFrozen = false;
-  user.freezeReason = undefined;
-  user.frozenAt = undefined;
-  saveUser(user);
-
-  const withdrawals = getAllWithdrawals();
-  let changed = false;
-  withdrawals.forEach((w) => {
-    if (w.userId === userId && w.status === 'frozen_by_admin') {
-      w.status = 'pending';
-      w.updatedAt = Date.now();
-      changed = true;
-    }
-  });
-  if (changed) {
-    saveAllWithdrawals(withdrawals);
+    const frozenForUser = existingWithdrawals.filter(
+      (w) => w.userId === userId && w.status === 'frozen_by_admin'
+    );
+    await Promise.all(
+      frozenForUser.map((w) =>
+        updateDoc(doc(db, 'withdrawals', w.id), {
+          status: 'pending',
+          updatedAt: serverTimestamp(),
+        })
+      )
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${userId}`);
   }
-
-  return user;
 }
 
-export function freezeWithdrawalAndOpenDispute(
+export async function freezeWithdrawalAndOpenDispute(
   withdrawalId: string,
   reason: string
-): WithdrawalTransaction | null {
-  const withdrawals = getAllWithdrawals();
-  const idx = withdrawals.findIndex((w) => w.id === withdrawalId);
-  if (idx === -1) return null;
+): Promise<void> {
+  try {
+    const wSnap = await getDoc(doc(db, 'withdrawals', withdrawalId));
+    if (!wSnap.exists()) return;
+    const w = mapWithdrawalDoc(wSnap.data());
 
-  const w = withdrawals[idx];
-  w.status = 'in_dispute';
-  w.freezeReason = reason;
-  w.updatedAt = Date.now();
-  withdrawals[idx] = w;
-  saveAllWithdrawals(withdrawals);
+    await updateDoc(doc(db, 'withdrawals', withdrawalId), {
+      status: 'in_dispute',
+      freezeReason: reason,
+      updatedAt: serverTimestamp(),
+    });
 
-  const user = getUserById(w.userId);
-  if (user) {
-    user.withdrawalsFrozen = true;
-    user.freezeReason = reason;
-    user.disputeOpen = true;
-    user.disputeReason = reason;
-    user.disputeOpenedAt = Date.now();
-    user.disputedWithdrawalId = withdrawalId;
-    saveUser(user);
+    await updateDoc(doc(db, 'users', w.userId), {
+      withdrawalsFrozen: true,
+      freezeReason: reason,
+      disputeOpen: true,
+      disputeReason: reason,
+      disputeOpenedAt: Date.now(),
+      disputedWithdrawalId: withdrawalId,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `withdrawals/${withdrawalId}`);
   }
-
-  return w;
 }
 
-export function submitDisputeReplacementAddress(params: {
+export async function submitDisputeReplacementAddress(params: {
   withdrawalId: string;
   newAddress: string;
   memo?: string;
   clientComment?: string;
-}): { success: boolean; withdrawal?: WithdrawalTransaction; error?: string } {
+}): Promise<{ success: boolean; error?: string }> {
   const { withdrawalId, newAddress, memo, clientComment } = params;
   const cleanAddr = newAddress.trim();
   if (!cleanAddr) {
-    return { success: false, error: 'Пожалуйста, введите новый адрес кошелька или номер карты' };
+    return {
+      success: false,
+      error: 'Пожалуйста, введите новый адрес кошелька или номер карты',
+    };
   }
 
-  const withdrawals = getAllWithdrawals();
-  const idx = withdrawals.findIndex((w) => w.id === withdrawalId);
-  if (idx === -1) {
-    return { success: false, error: 'Заявка на вывод не найдена' };
+  try {
+    const wSnap = await getDoc(doc(db, 'withdrawals', withdrawalId));
+    if (!wSnap.exists()) {
+      return { success: false, error: 'Заявка на вывод не найдена' };
+    }
+    const w = mapWithdrawalDoc(wSnap.data());
+
+    const wUpdates = stripUndefined({
+      status: 'in_dispute',
+      providedReplacementAddress: cleanAddr,
+      providedReplacementMemo: memo?.trim() || undefined,
+      clientDisputeComment:
+        clientComment?.trim() || 'Клиент предоставил новый адрес кошелька для решения спора.',
+      replacementSubmittedAt: Date.now(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await updateDoc(doc(db, 'withdrawals', withdrawalId), wUpdates);
+
+    await updateDoc(doc(db, 'users', w.userId), {
+      disputeOpen: true,
+      disputeReason: `Клиент предоставил новый адрес для вывода: ${cleanAddr.slice(0, 14)}...`,
+      updatedAt: serverTimestamp(),
+    });
+
+    return { success: true };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `withdrawals/${withdrawalId}`);
   }
-
-  const w = withdrawals[idx];
-  w.status = 'in_dispute';
-  w.providedReplacementAddress = cleanAddr;
-  w.providedReplacementMemo = memo?.trim();
-  w.clientDisputeComment = clientComment?.trim() || 'Клиент предоставил новый адрес кошелька для решения спора.';
-  w.replacementSubmittedAt = Date.now();
-  w.updatedAt = Date.now();
-
-  withdrawals[idx] = w;
-  saveAllWithdrawals(withdrawals);
-
-  const user = getUserById(w.userId);
-  if (user) {
-    user.disputeOpen = true;
-    user.disputeReason = `Клиент предоставил новый адрес для вывода: ${cleanAddr.slice(0, 12)}...`;
-    saveUser(user);
-  }
-
-  return { success: true, withdrawal: w };
 }
 
-export function resolveDisputeAndManualPayout(params: {
+export async function resolveDisputeAndManualPayout(params: {
   withdrawalId: string;
   resolutionNote: string;
   payoutAddress?: string;
   customTxHash?: string;
-}): { success: boolean; withdrawal?: WithdrawalTransaction; error?: string } {
+}): Promise<{ success: boolean; error?: string }> {
   const { withdrawalId, resolutionNote, payoutAddress, customTxHash } = params;
-  const withdrawals = getAllWithdrawals();
-  const idx = withdrawals.findIndex((w) => w.id === withdrawalId);
-  if (idx === -1) {
-    return { success: false, error: 'Заявка на вывод не найдена' };
+  try {
+    const wSnap = await getDoc(doc(db, 'withdrawals', withdrawalId));
+    if (!wSnap.exists()) {
+      return { success: false, error: 'Заявка на вывод не найдена' };
+    }
+    const w = mapWithdrawalDoc(wSnap.data());
+
+    let nextTargetAddress = w.targetAddress;
+    let originalTargetAddress: string | undefined;
+
+    if (payoutAddress && payoutAddress.trim() && payoutAddress.trim() !== w.targetAddress) {
+      originalTargetAddress = w.targetAddress;
+      nextTargetAddress = payoutAddress.trim();
+    } else if (w.providedReplacementAddress) {
+      originalTargetAddress = w.targetAddress;
+      nextTargetAddress = w.providedReplacementAddress;
+    }
+
+    const txHash = customTxHash || generateTxHash(w.networkId);
+
+    const wUpdates = stripUndefined({
+      targetAddress: nextTargetAddress,
+      originalTargetAddress,
+      status: 'completed',
+      resolvedByAdmin: true,
+      resolvedAt: Date.now(),
+      disputeResolutionNote: resolutionNote,
+      payoutTxHash: txHash,
+      updatedAt: serverTimestamp(),
+    });
+
+    await updateDoc(doc(db, 'withdrawals', withdrawalId), wUpdates);
+
+    await updateDoc(doc(db, 'users', w.userId), {
+      disputeOpen: false,
+      disputeReason: deleteField(),
+      disputedWithdrawalId: deleteField(),
+      withdrawalsFrozen: false,
+      freezeReason: deleteField(),
+      frozenAt: deleteField(),
+      updatedAt: serverTimestamp(),
+    });
+
+    return { success: true };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `withdrawals/${withdrawalId}`);
   }
-
-  const w = withdrawals[idx];
-
-  if (payoutAddress && payoutAddress.trim() && payoutAddress.trim() !== w.targetAddress) {
-    w.originalTargetAddress = w.targetAddress;
-    w.targetAddress = payoutAddress.trim();
-  } else if (w.providedReplacementAddress) {
-    w.originalTargetAddress = w.targetAddress;
-    w.targetAddress = w.providedReplacementAddress;
-  }
-
-  w.status = 'completed';
-  w.resolvedByAdmin = true;
-  w.resolvedAt = Date.now();
-  w.disputeResolutionNote = resolutionNote;
-  w.payoutTxHash = customTxHash || generateTxHash(w.networkId);
-  w.updatedAt = Date.now();
-
-  withdrawals[idx] = w;
-  saveAllWithdrawals(withdrawals);
-
-  const user = getUserById(w.userId);
-  if (user) {
-    user.disputeOpen = false;
-    user.disputeReason = undefined;
-    user.disputedWithdrawalId = undefined;
-    user.withdrawalsFrozen = false;
-    user.freezeReason = undefined;
-    saveUser(user);
-  }
-
-  return { success: true, withdrawal: w };
 }
 
-export function rejectWithdrawalAndRefund(
+export async function rejectWithdrawalAndRefund(
   withdrawalId: string,
   reason: string
-): { success: boolean; error?: string } {
-  const withdrawals = getAllWithdrawals();
-  const idx = withdrawals.findIndex((w) => w.id === withdrawalId);
-  if (idx === -1) {
-    return { success: false, error: 'Заявка на вывод не найдена' };
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const wSnap = await getDoc(doc(db, 'withdrawals', withdrawalId));
+    if (!wSnap.exists()) {
+      return { success: false, error: 'Заявка на вывод не найдена' };
+    }
+    const w = mapWithdrawalDoc(wSnap.data());
+    if (w.status === 'completed') {
+      return { success: false, error: 'Нельзя отклонить уже выполненную выплату' };
+    }
+
+    await updateDoc(doc(db, 'withdrawals', withdrawalId), {
+      status: 'rejected',
+      freezeReason: reason,
+      updatedAt: serverTimestamp(),
+    });
+
+    const user = await fetchUserProfile(w.userId);
+    if (user) {
+      const nextBalances = {
+        ...user.balances,
+        [w.currencyId]: (user.balances[w.currencyId] || 0) + w.amount,
+      };
+      await updateDoc(doc(db, 'users', w.userId), {
+        balances: nextBalances,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    return { success: true };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `withdrawals/${withdrawalId}`);
   }
-
-  const w = withdrawals[idx];
-  if (w.status === 'completed') {
-    return { success: false, error: 'Нельзя отклонить уже выполненную выплату' };
-  }
-
-  w.status = 'rejected';
-  w.freezeReason = reason;
-  w.updatedAt = Date.now();
-  withdrawals[idx] = w;
-  saveAllWithdrawals(withdrawals);
-
-  const user = getUserById(w.userId);
-  if (user) {
-    const cur = user.balances[w.currencyId] || 0;
-    user.balances[w.currencyId] = cur + w.amount;
-    saveUser(user);
-  }
-
-  return { success: true };
-}
-
-export function getClientTransactions(userId: string): {
-  orders: ExchangeOrder[];
-  deposits: DepositTransaction[];
-  withdrawals: WithdrawalTransaction[];
-} {
-  const allOrders = getStoredOrders();
-  const clientOrders = allOrders.filter(
-    (o) => o.userId === userId || (o.contactEmail && getUserById(userId)?.email.toLowerCase() === o.contactEmail.toLowerCase())
-  );
-  const deposits = getUserDeposits(userId);
-  const withdrawals = getUserWithdrawals(userId);
-
-  return {
-    orders: clientOrders,
-    deposits,
-    withdrawals,
-  };
 }

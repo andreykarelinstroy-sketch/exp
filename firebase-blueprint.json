@@ -1,0 +1,186 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Registered client profile with balances, freeze/dispute status, and admin-assigned deposit wallets",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientCode": { "type": "string", "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "login": { "type": "string", "minLength": 2, "maxLength": 48, "pattern": "^[a-zA-Z0-9._-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["user", "admin"] },
+        "verificationLevel": { "type": "string", "enum": ["standard", "verified"] },
+        "withdrawalsFrozen": { "type": "boolean" },
+        "freezeReason": { "type": "string", "maxLength": 400 },
+        "disputeOpen": { "type": "boolean" },
+        "disputeReason": { "type": "string", "maxLength": 400 },
+        "disputedWithdrawalId": { "type": "string", "maxLength": 64 },
+        "telegramUsername": { "type": "string", "maxLength": 64 },
+        "balances": { "type": "object" },
+        "customDepositWallets": { "type": "object" },
+        "customDepositMemos": { "type": "object" },
+        "acceptedTermsAt": { "type": "number" },
+        "registeredAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "clientCode", "login", "name", "email", "role", "verificationLevel", "withdrawalsFrozen", "disputeOpen", "balances", "registeredAt", "updatedAt"]
+    },
+    "DepositTransaction": {
+      "title": "DepositTransaction",
+      "description": "Client cryptocurrency or fiat deposit record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "currencyId": { "type": "string", "maxLength": 32 },
+        "networkId": { "type": "string", "maxLength": 48 },
+        "amount": { "type": "number" },
+        "depositAddress": { "type": "string", "maxLength": 200 },
+        "depositMemo": { "type": "string", "maxLength": 100 },
+        "txHash": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["pending", "confirmed", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "confirmedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "currencyId", "networkId", "amount", "depositAddress", "status", "createdAt"]
+    },
+    "WithdrawalTransaction": {
+      "title": "WithdrawalTransaction",
+      "description": "Client withdrawal request including freeze/dispute replacement address resolution",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "currencyId": { "type": "string", "maxLength": 32 },
+        "networkId": { "type": "string", "maxLength": 48 },
+        "amount": { "type": "number" },
+        "fee": { "type": "number" },
+        "receiveAmount": { "type": "number" },
+        "targetAddress": { "type": "string", "maxLength": 200 },
+        "originalTargetAddress": { "type": "string", "maxLength": 200 },
+        "memo": { "type": "string", "maxLength": 100 },
+        "status": { "type": "string", "enum": ["pending", "frozen_by_admin", "in_dispute", "manual_approved", "completed", "rejected"] },
+        "freezeReason": { "type": "string", "maxLength": 400 },
+        "disputeResolutionNote": { "type": "string", "maxLength": 400 },
+        "providedReplacementAddress": { "type": "string", "maxLength": 200 },
+        "providedReplacementMemo": { "type": "string", "maxLength": 100 },
+        "clientDisputeComment": { "type": "string", "maxLength": 400 },
+        "replacementSubmittedAt": { "type": "number" },
+        "resolvedByAdmin": { "type": "boolean" },
+        "resolvedAt": { "type": "number" },
+        "payoutTxHash": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "currencyId", "networkId", "amount", "fee", "receiveAmount", "targetAddress", "status", "createdAt", "updatedAt"]
+    },
+    "ExchangeOrder": {
+      "title": "ExchangeOrder",
+      "description": "Cryptocurrency exchange order tied to authenticated user",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromCurrencyId": { "type": "string", "maxLength": 32 },
+        "toCurrencyId": { "type": "string", "maxLength": 32 },
+        "fromNetworkId": { "type": "string", "maxLength": 48 },
+        "toNetworkId": { "type": "string", "maxLength": 48 },
+        "fromAmount": { "type": "number" },
+        "toAmount": { "type": "number" },
+        "exchangeRate": { "type": "number" },
+        "networkFee": { "type": "number" },
+        "serviceFeePercent": { "type": "number" },
+        "rateMode": { "type": "string", "enum": ["fixed", "float"] },
+        "depositAddress": { "type": "string", "maxLength": 200 },
+        "depositMemo": { "type": "string", "maxLength": 100 },
+        "recipientAddress": { "type": "string", "maxLength": 200 },
+        "recipientMemo": { "type": "string", "maxLength": 100 },
+        "contactEmail": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "maxLength": 40 },
+        "currentConfirmations": { "type": "number" },
+        "requiredConfirmations": { "type": "number" },
+        "depositTxHash": { "type": "string", "maxLength": 200 },
+        "payoutTxHash": { "type": "string", "maxLength": 200 },
+        "expiresAt": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "fromCurrencyId", "toCurrencyId", "fromNetworkId", "toNetworkId", "fromAmount", "toAmount", "exchangeRate", "networkFee", "serviceFeePercent", "rateMode", "depositAddress", "recipientAddress", "status", "currentConfirmations", "requiredConfirmations", "expiresAt", "createdAt", "updatedAt"]
+    },
+    "SupportThread": {
+      "title": "SupportThread",
+      "description": "Support conversation header between a client and the operator",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userLogin": { "type": "string", "maxLength": 48 },
+        "userName": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["open", "resolved"] },
+        "lastMessageText": { "type": "string", "maxLength": 600 },
+        "unreadByAdmin": { "type": "number" },
+        "unreadByUser": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "userLogin", "userName", "status", "unreadByAdmin", "unreadByUser", "updatedAt"]
+    },
+    "SupportMessage": {
+      "title": "SupportMessage",
+      "description": "Individual message inside a support thread subcollection",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sender": { "type": "string", "enum": ["user", "operator", "system"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sender", "text", "createdAt"]
+    },
+    "MasterWallets": {
+      "title": "MasterWallets",
+      "description": "Global default deposit gateway wallet addresses configured by admin",
+      "type": "object",
+      "properties": {
+        "trc20Address": { "type": "string", "maxLength": 150 },
+        "erc20Address": { "type": "string", "maxLength": 150 },
+        "btcAddress": { "type": "string", "maxLength": 150 },
+        "tonAddress": { "type": "string", "maxLength": 150 },
+        "solAddress": { "type": "string", "maxLength": 150 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["trc20Address", "erc20Address", "btcAddress", "tonAddress", "solAddress", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Client user profiles and balances"
+    },
+    "/deposits/{depositId}": {
+      "schema": { "$ref": "#/entities/DepositTransaction" },
+      "description": "Client deposit records"
+    },
+    "/withdrawals/{withdrawalId}": {
+      "schema": { "$ref": "#/entities/WithdrawalTransaction" },
+      "description": "Client withdrawal records and dispute resolution"
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/ExchangeOrder" },
+      "description": "Exchange order history"
+    },
+    "/supportThreads/{threadId}": {
+      "schema": { "$ref": "#/entities/SupportThread" },
+      "description": "Client-to-operator support chat threads"
+    },
+    "/supportThreads/{threadId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/SupportMessage" },
+      "description": "Live messages inside a support thread"
+    },
+    "/config/{docId}": {
+      "schema": { "$ref": "#/entities/MasterWallets" },
+      "description": "Global gateway wallet addresses"
+    }
+  }
+}

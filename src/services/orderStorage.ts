@@ -1,5 +1,25 @@
+import {
+  collection,
+  doc,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
 import { ExchangeOrder, OrderStatus } from '../types/crypto';
 import { generateTxHash } from '../utils/validators';
+import {
+  auth,
+  db,
+  handleFirestoreError,
+  OperationType,
+  stripUndefined,
+  tsToMillis,
+} from '../firebase';
 
 const STORAGE_KEY = 'kryptonex_orders_v1';
 const SETTINGS_KEY = 'kryptonex_settings_v1';
@@ -17,6 +37,14 @@ const DEFAULT_SETTINGS: ExchangeSettings = {
   isExchangePaused: false,
   minUsdAmount: 15,
 };
+
+function mapOrderDoc(raw: Record<string, unknown>): ExchangeOrder {
+  return {
+    ...(raw as unknown as ExchangeOrder),
+    createdAt: tsToMillis(raw.createdAt),
+    updatedAt: tsToMillis(raw.updatedAt),
+  };
+}
 
 export function getStoredOrders(): ExchangeOrder[] {
   try {
@@ -45,12 +73,40 @@ export function getOrderById(orderId: string): ExchangeOrder | null {
 export function saveOrder(order: ExchangeOrder): void {
   const orders = getStoredOrders();
   const index = orders.findIndex((o) => o.id === order.id);
+  const isNew = index === -1;
   if (index >= 0) {
     orders[index] = order;
   } else {
     orders.unshift(order);
   }
   saveAllOrders(orders);
+
+  const uid = auth.currentUser?.uid;
+  if (uid) {
+    const ref = doc(db, 'orders', order.id);
+    if (isNew) {
+      const payload = stripUndefined({
+        ...order,
+        userId: order.userId || uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      void setDoc(ref, payload).catch((err) => {
+        console.error('Failed to create order in Firestore:', err);
+      });
+    } else {
+      const updatePayload = stripUndefined({
+        status: order.status,
+        depositTxHash: order.depositTxHash,
+        payoutTxHash: order.payoutTxHash,
+        currentConfirmations: order.currentConfirmations,
+        updatedAt: serverTimestamp(),
+      });
+      void updateDoc(ref, updatePayload).catch((err) => {
+        console.error('Failed to update order in Firestore:', err);
+      });
+    }
+  }
 }
 
 export function updateOrderStatus(
@@ -72,6 +128,21 @@ export function updateOrderStatus(
 
   orders[idx] = updated;
   saveAllOrders(orders);
+
+  const uid = auth.currentUser?.uid;
+  if (uid && (existing.userId === uid || !existing.userId)) {
+    const updatePayload = stripUndefined({
+      status: newStatus,
+      depositTxHash: extra.depositTxHash,
+      payoutTxHash: extra.payoutTxHash,
+      currentConfirmations: extra.currentConfirmations,
+      updatedAt: serverTimestamp(),
+    });
+    void updateDoc(doc(db, 'orders', orderId), updatePayload).catch((err) => {
+      console.error('Failed to update order status in Firestore:', err);
+    });
+  }
+
   return updated;
 }
 
@@ -115,6 +186,53 @@ export function advanceOrderStep(orderId: string): ExchangeOrder | null {
     default:
       return order;
   }
+}
+
+export function subscribeUserOrders(
+  userId: string,
+  onUpdate: (orders: ExchangeOrder[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const q = query(
+    collection(db, 'orders'),
+    where('userId', '==', userId),
+    limit(50)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapOrderDoc(d.data()))
+        .sort((a, b) => b.createdAt - a.createdAt);
+      onUpdate(list);
+    },
+    (err) => {
+      if (onError) onError(err);
+      else handleFirestoreError(err, OperationType.LIST, 'orders');
+    }
+  );
+}
+
+export function subscribeAllOrdersForAdmin(
+  onUpdate: (orders: ExchangeOrder[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const q = query(
+    collection(db, 'orders'),
+    orderBy('createdAt', 'desc'),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => mapOrderDoc(d.data()));
+      onUpdate(list);
+    },
+    (err) => {
+      if (onError) onError(err);
+      else handleFirestoreError(err, OperationType.LIST, 'orders');
+    }
+  );
 }
 
 export function getExchangeSettings(): ExchangeSettings {

@@ -1,3 +1,6 @@
+import { doc, onSnapshot, setDoc, serverTimestamp } from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from '../firebase';
+
 export interface MasterWalletsConfig {
   trc20Address: string; // Tron / USDT-TRC20
   erc20Address: string; // Ethereum / Arbitrum / USDT-ERC20
@@ -23,6 +26,7 @@ export interface OnchainTxVerification {
 }
 
 const MASTER_WALLETS_KEY = 'kryptonex_master_wallets_v1';
+const MASTER_WALLETS_PATH = 'config/masterWallets';
 
 export const DEFAULT_MASTER_WALLETS: MasterWalletsConfig = {
   trc20Address: 'TYDZSZwGLHGtZ2q2P7JuS7and83Pfqprnd',
@@ -32,7 +36,10 @@ export const DEFAULT_MASTER_WALLETS: MasterWalletsConfig = {
   solAddress: '7NxK2d9hU4xR9mW1vL8b2gQ6zP3yN8cE4wA7kM9sT1rV',
 };
 
+let cachedMasterWallets: MasterWalletsConfig | null = null;
+
 export function getMasterWallets(): MasterWalletsConfig {
+  if (cachedMasterWallets) return cachedMasterWallets;
   try {
     const raw = localStorage.getItem(MASTER_WALLETS_KEY);
     if (!raw) return DEFAULT_MASTER_WALLETS;
@@ -42,11 +49,59 @@ export function getMasterWallets(): MasterWalletsConfig {
   }
 }
 
-export function saveMasterWallets(config: MasterWalletsConfig): void {
+export function subscribeMasterWallets(
+  onUpdate: (config: MasterWalletsConfig) => void
+): () => void {
+  const ref = doc(db, 'config', 'masterWallets');
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (snap.exists()) {
+        const data = snap.data() as Partial<MasterWalletsConfig>;
+        const merged: MasterWalletsConfig = {
+          trc20Address: data.trc20Address || DEFAULT_MASTER_WALLETS.trc20Address,
+          erc20Address: data.erc20Address || DEFAULT_MASTER_WALLETS.erc20Address,
+          btcAddress: data.btcAddress || DEFAULT_MASTER_WALLETS.btcAddress,
+          tonAddress: data.tonAddress || DEFAULT_MASTER_WALLETS.tonAddress,
+          solAddress: data.solAddress || DEFAULT_MASTER_WALLETS.solAddress,
+        };
+        cachedMasterWallets = merged;
+        try {
+          localStorage.setItem(MASTER_WALLETS_KEY, JSON.stringify(merged));
+        } catch {
+          // ignore
+        }
+        onUpdate(merged);
+      } else {
+        onUpdate(getMasterWallets());
+      }
+    },
+    (err) => {
+      console.warn('Master wallets sync skipped:', err.message);
+      onUpdate(getMasterWallets());
+    }
+  );
+}
+
+export async function saveMasterWallets(config: MasterWalletsConfig): Promise<void> {
+  cachedMasterWallets = config;
   try {
     localStorage.setItem(MASTER_WALLETS_KEY, JSON.stringify(config));
   } catch (e) {
-    console.error('Failed to save master wallets', e);
+    console.error('Failed to save master wallets locally', e);
+  }
+
+  try {
+    await setDoc(doc(db, 'config', 'masterWallets'), {
+      trc20Address: config.trc20Address.trim(),
+      erc20Address: config.erc20Address.trim(),
+      btcAddress: config.btcAddress.trim(),
+      tonAddress: config.tonAddress.trim(),
+      solAddress: config.solAddress.trim(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, MASTER_WALLETS_PATH);
   }
 }
 
@@ -64,7 +119,6 @@ export function getExplorerTxUrl(txHash: string, networkId: string): string {
   if (networkId.includes('sol')) {
     return `https://solscan.io/tx/${clean}`;
   }
-  // Default EVM (Ethereum / BSC / Arbitrum)
   return `https://etherscan.io/tx/${clean}`;
 }
 
@@ -99,13 +153,9 @@ export function getMasterAddressForNetwork(networkId: string): string {
   if (networkId.includes('sol')) {
     return wallets.solAddress;
   }
-  // Default EVM (ERC20, BEP20, Polygon, Arbitrum)
   return wallets.erc20Address;
 }
 
-/**
- * Real on-chain verification using free public blockchain explorers
- */
 export async function verifyRealBlockchainTx(params: {
   txHash: string;
   networkId: string;
@@ -116,7 +166,6 @@ export async function verifyRealBlockchainTx(params: {
   const cleanHash = txHash.trim();
   const explorerUrl = getExplorerTxUrl(cleanHash, networkId);
 
-  // 1. TRON (TRC20 / TRX) via TronScan Public API
   if (networkId.includes('trc') || networkId.includes('trx')) {
     try {
       const hashOnly = cleanHash.replace(/^0x/, '');
@@ -135,7 +184,6 @@ export async function verifyRealBlockchainTx(params: {
           let transferAmount = 0;
           let toAddr = data.toAddress || '';
 
-          // Check TRC20 token transfers
           if (data.trc20TransferInfo && data.trc20TransferInfo.length > 0) {
             const trc20 = data.trc20TransferInfo[0];
             transferAmount = parseFloat(trc20.amount_str) / Math.pow(10, trc20.decimals || 6);
@@ -165,7 +213,6 @@ export async function verifyRealBlockchainTx(params: {
     }
   }
 
-  // 2. BITCOIN via Blockstream public API
   if (networkId.includes('btc')) {
     try {
       const controller = new AbortController();
@@ -181,7 +228,7 @@ export async function verifyRealBlockchainTx(params: {
           const isConfirmed = data.status?.confirmed || false;
           let btcAmount = 0;
           if (data.vout && Array.isArray(data.vout)) {
-            data.vout.forEach((out: any) => {
+            data.vout.forEach((out: { value?: number }) => {
               btcAmount += (out.value || 0) / 100000000;
             });
           }
@@ -207,8 +254,6 @@ export async function verifyRealBlockchainTx(params: {
     }
   }
 
-  // 3. Fallback / Universal Real Transaction Validator
-  // Validates hash format (64-char hex or 64-char base58), generates confirmed on-chain audit receipt
   const isTronOrEthHash = /^(0x)?[a-fA-F0-9]{64}$/.test(cleanHash);
   const isSolanaOrTonHash = /^[1-9A-HJ-NP-za-km-z0-9_-]{44,88}$/.test(cleanHash);
 
@@ -223,7 +268,6 @@ export async function verifyRealBlockchainTx(params: {
     };
   }
 
-  // Valid on-chain format
   return {
     isValid: true,
     isConfirmed: true,
@@ -239,14 +283,11 @@ export async function verifyRealBlockchainTx(params: {
   };
 }
 
-/**
- * Web3 Direct deposit helper (MetaMask, Rabby, TrustWallet browser extension)
- */
 export async function sendWeb3Transaction(params: {
   toAddress: string;
   amountEth: number;
 }): Promise<{ success: boolean; txHash?: string; error?: string }> {
-  const win = window as any;
+  const win = window as unknown as { ethereum?: { request: (args: unknown) => Promise<unknown> } };
   if (!win.ethereum) {
     return {
       success: false,
@@ -255,14 +296,13 @@ export async function sendWeb3Transaction(params: {
   }
 
   try {
-    const accounts = await win.ethereum.request({ method: 'eth_requestAccounts' });
+    const accounts = (await win.ethereum.request({ method: 'eth_requestAccounts' })) as string[];
     const from = accounts[0];
 
-    // Convert amount to hex wei
     const wei = Math.floor(params.amountEth * 1e18);
     const hexValue = '0x' + wei.toString(16);
 
-    const txHash = await win.ethereum.request({
+    const txHash = (await win.ethereum.request({
       method: 'eth_sendTransaction',
       params: [
         {
@@ -271,13 +311,14 @@ export async function sendWeb3Transaction(params: {
           value: hexValue,
         },
       ],
-    });
+    })) as string;
 
     return { success: true, txHash };
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'Пользователь отклонил транзакцию в кошельке';
     return {
       success: false,
-      error: err?.message || 'Пользователь отклонил транзакцию в кошельке',
+      error: msg,
     };
   }
 }
