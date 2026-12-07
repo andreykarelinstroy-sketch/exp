@@ -1,0 +1,139 @@
+import React from 'react';
+import {
+  Search,
+  User,
+  ShieldAlert,
+} from 'lucide-react';
+import { UserProfile } from '../types/user';
+
+interface HeaderProps {
+  activeTab: 'exchange' | 'cabinet' | 'rates' | 'reserves' | 'aml' | 'faq';
+  setActiveTab: (tab: 'exchange' | 'cabinet' | 'rates' | 'reserves' | 'aml' | 'faq') => void;
+  onOpenLookup: () => void;
+  currentUser: UserProfile | null;
+  isPaused: boolean;
+}
+
+export const Header: React.FC<HeaderProps> = ({
+  activeTab,
+  setActiveTab,
+  onOpenLookup,
+  currentUser,
+  isPaused,
+}) => {
+  const navItems: Array<{ id: HeaderProps['activeTab']; label: string }> = [
+    { id: 'exchange', label: 'Обмен' },
+    { id: 'cabinet', label: 'Кабинет' },
+    { id: 'rates', label: 'Курсы' },
+    { id: 'reserves', label: 'Резервы' },
+    { id: 'aml', label: 'AML' },
+    { id: 'faq', label: 'FAQ' },
+  ];
+
+  return (
+    <header className="sticky top-0 z-30 border-b border-white/[0.08] bg-[#06080C]/90 backdrop-blur-xl">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-6 lg:gap-8">
+        {/* Zone 1: Brand Wordmark */}
+        <button
+          onClick={() => setActiveTab('exchange')}
+          className="flex items-center gap-2.5 text-left group focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 rounded-lg py-1 whitespace-nowrap shrink-0"
+        >
+          <svg
+            width="30"
+            height="30"
+            viewBox="0 0 28 28"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+            className="shrink-0 transition-transform duration-200 group-hover:scale-105"
+            aria-hidden="true"
+          >
+            <rect width="28" height="28" rx="7" fill="#0D1118" stroke="rgba(226,201,143,0.28)" />
+            <path d="M8 9.5H16.5L13.5 6.5" stroke="#10B981" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M20 18.5H11.5L14.5 21.5" stroke="#E2C98F" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M8 14H20" stroke="rgba(255,255,255,0.2)" strokeWidth="1.2" strokeLinecap="round" />
+          </svg>
+          <span className="font-display text-base sm:text-[17px] font-semibold tracking-tight text-white">
+            Krypton<span className="text-emerald-400">EX</span>
+          </span>
+        </button>
+
+        {/* Zone 2: Clean typographic navigation links */}
+        <nav className="hidden md:flex items-center gap-6 lg:gap-7 h-full">
+          {navItems.map((item) => {
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => setActiveTab(item.id)}
+                className={`relative h-full flex items-center text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  isActive ? 'text-white' : 'text-slate-400 hover:text-slate-100'
+                }`}
+              >
+                <span>{item.label}</span>
+                {item.id === 'cabinet' && currentUser?.withdrawalsFrozen && (
+                  <ShieldAlert className="w-3.5 h-3.5 text-red-400 ml-1.5" aria-label="Вывод ограничен" />
+                )}
+                {isActive && (
+                  <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-emerald-500 rounded-t" />
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Zone 3: Action Cluster */}
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            onClick={onOpenLookup}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] rounded-lg transition-colors whitespace-nowrap shrink-0"
+            title="Проверить статус обмена"
+          >
+            <Search className="w-3.5 h-3.5 text-slate-400" />
+            <span className="hidden sm:inline">Статус</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('cabinet')}
+            className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 border ${
+              activeTab === 'cabinet'
+                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                : 'bg-white/[0.04] hover:bg-white/[0.08] text-slate-200 border-white/[0.08]'
+            }`}
+            title="Личный кабинет клиента"
+          >
+            <User className="w-3.5 h-3.5 text-emerald-400" />
+            <span className="hidden sm:inline">
+              {currentUser ? `@${currentUser.login}` : 'Войти / Кабинет'}
+            </span>
+            <span className="sm:hidden">ЛК</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Compact Mobile Navigation Strip */}
+      <nav className="md:hidden border-t border-white/[0.06] px-4 flex items-center gap-4 overflow-x-auto h-10 bg-[#07090E]">
+        {navItems.map((item) => {
+          const isActive = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              onClick={() => setActiveTab(item.id)}
+              className={`relative h-full flex items-center text-xs font-medium whitespace-nowrap shrink-0 ${
+                isActive ? 'text-emerald-400' : 'text-slate-400'
+              }`}
+            >
+              <span>{item.label}</span>
+              {isActive && <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-emerald-500" />}
+            </button>
+          );
+        })}
+      </nav>
+
+      {isPaused && (
+        <div className="bg-amber-950/90 border-b border-amber-800/50 px-4 py-2 text-center text-xs text-amber-200">
+          Внимание: Прием новых заявок временно приостановлен оператором на техническое обслуживание.
+        </div>
+      )}
+    </header>
+  );
+};

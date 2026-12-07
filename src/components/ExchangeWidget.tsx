@@ -1,0 +1,512 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  ArrowDownUp,
+  ChevronDown,
+  Clock,
+  Zap,
+  AlertCircle,
+  Lock,
+  ArrowRight,
+} from 'lucide-react';
+import { Currency, CurrencyNetwork, RateMode, ExchangeOrder } from '../types/crypto';
+import { calculateExchangeAmounts } from '../services/ratesService';
+import { validateRecipientAddress, generateOrderId, generateDepositAddress } from '../utils/validators';
+import { CurrencyModal } from './CurrencyModal';
+import { CurrencyIcon } from './CurrencyIcon';
+import { ExchangeSettings } from '../services/orderStorage';
+import { UserProfile } from '../types/user';
+
+interface ExchangeWidgetProps {
+  currencies: Currency[];
+  onOrderCreated: (order: ExchangeOrder) => void;
+  settings: ExchangeSettings;
+  preselectedFromId?: string;
+  preselectedToId?: string;
+  currentUser?: UserProfile | null;
+}
+
+export const ExchangeWidget: React.FC<ExchangeWidgetProps> = ({
+  currencies,
+  onOrderCreated,
+  settings,
+  preselectedFromId = 'btc',
+  preselectedToId = 'usdt',
+  currentUser,
+}) => {
+  const [fromCurrency, setFromCurrency] = useState<Currency>(() => {
+    return currencies.find((c) => c.id === preselectedFromId) || currencies[1];
+  });
+  const [toCurrency, setToCurrency] = useState<Currency>(() => {
+    return currencies.find((c) => c.id === preselectedToId) || currencies[0];
+  });
+
+  const [fromNetwork, setFromNetwork] = useState<CurrencyNetwork>(() => fromCurrency.networks[0]);
+  const [toNetwork, setToNetwork] = useState<CurrencyNetwork>(() => toCurrency.networks[0]);
+
+  const [sendAmount, setSendAmount] = useState<string>('0.1');
+  const [rateMode, setRateMode] = useState<RateMode>('float');
+
+  const [recipientAddress, setRecipientAddress] = useState('');
+  const [recipientMemo, setRecipientMemo] = useState('');
+  const [contactEmail, setContactEmail] = useState('');
+  const [termsAccepted, setTermsAccepted] = useState(true);
+
+  const [isPickingFrom, setIsPickingFrom] = useState(false);
+  const [isPickingTo, setIsPickingTo] = useState(false);
+  const [addressError, setAddressError] = useState<string | null>(null);
+
+  // Sync when preselected pair changes from hero quick-links or ticker
+  useEffect(() => {
+    const nextFrom = currencies.find((c) => c.id === preselectedFromId);
+    const nextTo = currencies.find((c) => c.id === preselectedToId);
+    if (nextFrom && nextFrom.id !== fromCurrency.id) {
+      setFromCurrency(nextFrom);
+      setFromNetwork(nextFrom.networks[0]);
+      setSendAmount(nextFrom.id === 'btc' ? '0.1' : nextFrom.id === 'eth' ? '1' : nextFrom.id === 'rub' ? '50000' : '500');
+    }
+    if (nextTo && nextTo.id !== toCurrency.id) {
+      setToCurrency(nextTo);
+      setToNetwork(nextTo.networks[0]);
+      setRecipientAddress('');
+    }
+  }, [preselectedFromId, preselectedToId]);
+
+  useEffect(() => {
+    if (!fromCurrency.networks.some((n) => n.id === fromNetwork.id)) {
+      setFromNetwork(fromCurrency.networks[0]);
+    }
+  }, [fromCurrency, fromNetwork]);
+
+  useEffect(() => {
+    if (!toCurrency.networks.some((n) => n.id === toNetwork.id)) {
+      setToNetwork(toCurrency.networks[0]);
+    }
+  }, [toCurrency, toNetwork]);
+
+  const numSend = parseFloat(sendAmount) || 0;
+
+  const calculations = useMemo(() => {
+    return calculateExchangeAmounts({
+      fromCurrency,
+      fromNetworkFee: fromNetwork.depositFee,
+      toCurrency,
+      toNetworkFee: toNetwork.withdrawalFee,
+      inputAmount: numSend,
+      isSendAmount: true,
+      rateMode,
+      serviceFeePercent: settings.serviceFeePercent,
+      fixedSpreadPercent: settings.fixedRateSpreadPercent,
+    });
+  }, [fromCurrency, fromNetwork, toCurrency, toNetwork, numSend, rateMode, settings]);
+
+  useEffect(() => {
+    if (!recipientAddress.trim()) {
+      setAddressError(null);
+      return;
+    }
+    const val = validateRecipientAddress(recipientAddress, toNetwork, recipientMemo);
+    setAddressError(val.isValid ? null : val.error || 'Неверный адрес');
+  }, [recipientAddress, toNetwork, recipientMemo]);
+
+  const handleSwapCurrencies = () => {
+    const tempCurr = fromCurrency;
+    const tempNet = fromNetwork;
+    setFromCurrency(toCurrency);
+    setFromNetwork(toNetwork);
+    setToCurrency(tempCurr);
+    setToNetwork(tempNet);
+
+    if (calculations.toAmount > 0) {
+      setSendAmount(calculations.toAmount.toFixed(4));
+    }
+    setRecipientAddress('');
+  };
+
+  const isAmountValid = numSend >= calculations.minAmount && numSend <= calculations.maxAmount;
+
+  const handleCreateOrder = (e: React.FormEvent) => {
+    e.preventDefault();
+
+    if (settings.isExchangePaused) {
+      return;
+    }
+
+    if (!isAmountValid) {
+      return;
+    }
+
+    const val = validateRecipientAddress(recipientAddress, toNetwork, recipientMemo);
+    if (!val.isValid) {
+      setAddressError(val.error || 'Проверьте адрес получения');
+      return;
+    }
+
+    const orderId = generateOrderId();
+    const depositAddr = generateDepositAddress(fromNetwork, orderId);
+
+    const newOrder: ExchangeOrder = {
+      id: orderId,
+      createdAt: Date.now(),
+      expiresAt: Date.now() + 20 * 60 * 1000,
+      rateMode,
+      fromCurrencyId: fromCurrency.id,
+      fromNetworkId: fromNetwork.id,
+      fromAmount: calculations.fromAmount,
+      toCurrencyId: toCurrency.id,
+      toNetworkId: toNetwork.id,
+      toAmount: calculations.toAmount,
+      exchangeRate: calculations.exchangeRate,
+      networkFee: calculations.networkFeeAmount,
+      serviceFeePercent: settings.serviceFeePercent,
+      depositAddress: depositAddr,
+      depositMemo: fromNetwork.requiresMemo ? Math.floor(100000 + Math.random() * 900000).toString() : undefined,
+      recipientAddress: recipientAddress.trim(),
+      recipientMemo: recipientMemo.trim() || undefined,
+      contactEmail: contactEmail.trim() || currentUser?.email || undefined,
+      userId: currentUser?.id,
+      status: 'waiting_deposit',
+      currentConfirmations: 0,
+      requiredConfirmations: fromNetwork.confirmationsRequired,
+      updatedAt: Date.now(),
+    };
+
+    onOrderCreated(newOrder);
+  };
+
+  return (
+    <div className="w-full">
+      {/* Main Terminal Surface */}
+      <div className="surface-luxury rounded-2xl overflow-hidden">
+        {/* Top Mode Bar */}
+        <div className="px-5 py-3.5 border-b border-white/[0.07] bg-[#0A0E14] flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-1 p-1 bg-[#06080C] border border-white/[0.07] rounded-lg">
+            <button
+              type="button"
+              onClick={() => setRateMode('float')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                rateMode === 'float'
+                  ? 'bg-white/[0.08] text-white'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Zap className={`w-3.5 h-3.5 ${rateMode === 'float' ? 'text-emerald-400' : 'text-slate-500'}`} />
+              <span>Плавающий ({settings.serviceFeePercent}%)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setRateMode('fixed')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                rateMode === 'fixed'
+                  ? 'bg-white/[0.08] text-white'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Lock className={`w-3.5 h-3.5 ${rateMode === 'fixed' ? 'text-emerald-400' : 'text-slate-500'}`} />
+              <span>Фиксированный · 20 мин</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5 text-xs text-slate-400 font-mono tabular-nums">
+            <Clock className="w-3.5 h-3.5 text-slate-500" />
+            <span>~{fromNetwork.estimatedMinutes + toNetwork.estimatedMinutes} мин</span>
+          </div>
+        </div>
+
+        <form onSubmit={handleCreateOrder} className="p-5 sm:p-6 space-y-4">
+          {/* Send & Receive Recessed Wells */}
+          <div className="space-y-1.5">
+            {/* Send Well */}
+            <div className="p-4 bg-[#07090D] border border-white/[0.08] focus-within:border-emerald-500/60 rounded-xl transition-colors space-y-2.5">
+              <div className="flex items-center justify-between text-xs text-slate-400">
+                <span>Вы отправляете</span>
+                <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
+                  <button
+                    type="button"
+                    onClick={() => setSendAmount(calculations.minAmount.toFixed(4))}
+                    className="hover:text-emerald-400 transition-colors"
+                  >
+                    Мин: {calculations.minAmount >= 0.01 ? calculations.minAmount.toFixed(3) : calculations.minAmount.toFixed(5)}
+                  </button>
+                  <span className="text-slate-600" aria-hidden="true">/</span>
+                  <button
+                    type="button"
+                    onClick={() => setSendAmount((calculations.maxAmount * 0.25).toFixed(2))}
+                    className="hover:text-emerald-400 transition-colors"
+                  >
+                    25%
+                  </button>
+                  <span className="text-slate-600" aria-hidden="true">/</span>
+                  <button
+                    type="button"
+                    onClick={() => setSendAmount((calculations.maxAmount * 0.5).toFixed(2))}
+                    className="hover:text-emerald-400 transition-colors"
+                  >
+                    50%
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-3">
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={sendAmount}
+                  onChange={(e) => setSendAmount(e.target.value)}
+                  placeholder="0.00"
+                  className="w-full bg-transparent text-2xl sm:text-3xl font-semibold text-white font-mono tabular-nums focus:outline-none placeholder-slate-600"
+                />
+
+                <button
+                  type="button"
+                  onClick={() => setIsPickingFrom(true)}
+                  className="flex items-center gap-2.5 px-3 py-2 bg-[#131924] hover:bg-[#1B2332] border border-white/[0.12] rounded-xl transition-colors whitespace-nowrap shrink-0"
+                >
+                  <CurrencyIcon currency={fromCurrency} size="sm" />
+                  <div className="text-left">
+                    <span className="font-semibold text-sm text-white block leading-none">{fromCurrency.symbol}</span>
+                    <span className="text-[10px] text-slate-400 block mt-0.5 leading-none">{fromNetwork.code}</span>
+                  </div>
+                  <ChevronDown className="w-4 h-4 text-slate-400" />
+                </button>
+              </div>
+
+              {fromCurrency.networks.length > 1 && (
+                <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between">
+                  <span className="text-[11px] text-slate-400">Сеть отправки</span>
+                  <select
+                    value={fromNetwork.id}
+                    onChange={(e) => {
+                      const net = fromCurrency.networks.find((n) => n.id === e.target.value);
+                      if (net) setFromNetwork(net);
+                    }}
+                    className="bg-[#0D1118] text-xs text-slate-200 border border-white/[0.1] rounded-lg px-2.5 py-1 focus:outline-none focus:border-emerald-500"
+                  >
+                    {fromCurrency.networks.map((n) => (
+                      <option key={n.id} value={n.id}>
+                        {n.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+
+            {/* Swap Button Divider */}
+            <div className="relative flex items-center justify-center -my-3.5 z-10">
+              <button
+                type="button"
+                onClick={handleSwapCurrencies}
+                className="w-9 h-9 bg-[#131924] hover:bg-[#1B2433] text-slate-300 hover:text-emerald-400 border border-white/[0.14] hover:border-emerald-500/50 rounded-full flex items-center justify-center transition-all shadow-lg group focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                title="Поменять направления"
+              >
+                <ArrowDownUp className="w-4 h-4 transform group-hover:rotate-180 transition-transform duration-300" />
+              </button>
+            </div>
+
+            {/* Receive Well */}
+            <div className="p-4 bg-[#07090D] border border-white/[0.08] rounded-xl space-y-2.5">
+              <div className="flex items-center justify-between text-xs text-slate-400">
+                <span>Вы получаете (расчёт)</span>
+                <span className="text-slate-400 font-mono text-[11px] tabular-nums">
+                  Резерв: {toCurrency.reserve >= 1000 ? Math.floor(toCurrency.reserve).toLocaleString('ru-RU') : toCurrency.reserve.toFixed(2)} {toCurrency.symbol}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-3">
+                <div className="w-full text-2xl sm:text-3xl font-semibold text-emerald-400 font-mono tabular-nums truncate">
+                  {calculations.toAmount > 0
+                    ? calculations.toAmount >= 1
+                      ? calculations.toAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
+                      : calculations.toAmount.toFixed(6)
+                    : '0.00'}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setIsPickingTo(true)}
+                  className="flex items-center gap-2.5 px-3 py-2 bg-[#131924] hover:bg-[#1B2332] border border-white/[0.12] rounded-xl transition-colors whitespace-nowrap shrink-0"
+                >
+                  <CurrencyIcon currency={toCurrency} size="sm" />
+                  <div className="text-left">
+                    <span className="font-semibold text-sm text-white block leading-none">{toCurrency.symbol}</span>
+                    <span className="text-[10px] text-slate-400 block mt-0.5 leading-none">{toNetwork.code}</span>
+                  </div>
+                  <ChevronDown className="w-4 h-4 text-slate-400" />
+                </button>
+              </div>
+
+              {toCurrency.networks.length > 1 && (
+                <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between">
+                  <span className="text-[11px] text-slate-400">Сеть получения</span>
+                  <select
+                    value={toNetwork.id}
+                    onChange={(e) => {
+                      const net = toCurrency.networks.find((n) => n.id === e.target.value);
+                      if (net) setToNetwork(net);
+                    }}
+                    className="bg-[#0D1118] text-xs text-slate-200 border border-white/[0.1] rounded-lg px-2.5 py-1 focus:outline-none focus:border-emerald-500"
+                  >
+                    {toCurrency.networks.map((n) => (
+                      <option key={n.id} value={n.id}>
+                        {n.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {!isAmountValid && numSend > 0 && (
+            <div className="flex items-center gap-2 text-xs text-amber-300 bg-amber-500/10 border border-amber-500/25 rounded-lg px-3 py-2">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span className="font-mono">
+                Допустимый диапазон: {calculations.minAmount.toFixed(4)} — {calculations.maxAmount.toFixed(2)} {fromCurrency.symbol}
+              </span>
+            </div>
+          )}
+
+          {/* Recipient Inputs */}
+          <div className="space-y-3 pt-1">
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                {toCurrency.type === 'fiat'
+                  ? `Реквизиты получения (${toNetwork.name})`
+                  : `Адрес кошелька ${toCurrency.symbol} (${toNetwork.code})`}
+                <span className="text-emerald-400 ml-1">*</span>
+              </label>
+              <input
+                type="text"
+                value={recipientAddress}
+                onChange={(e) => setRecipientAddress(e.target.value)}
+                placeholder={toNetwork.addressHint}
+                className={`w-full px-3.5 py-2.5 bg-[#07090D] border rounded-xl text-sm text-white placeholder-slate-500 font-mono focus:outline-none transition-colors ${
+                  addressError
+                    ? 'border-red-500/80 focus:border-red-500'
+                    : 'border-white/[0.09] focus:border-emerald-500'
+                }`}
+                required
+              />
+              {addressError && (
+                <div className="flex items-center gap-1.5 mt-1.5 text-xs text-red-400">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{addressError}</span>
+                </div>
+              )}
+            </div>
+
+            {toNetwork.requiresMemo && (
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                  {toNetwork.memoLabel || 'Memo / Destination Tag'} <span className="text-slate-500">(опционально)</span>
+                </label>
+                <input
+                  type="text"
+                  value={recipientMemo}
+                  onChange={(e) => setRecipientMemo(e.target.value)}
+                  placeholder="Например: 10842918"
+                  className="w-full px-3.5 py-2.5 bg-[#07090D] border border-white/[0.09] rounded-xl text-sm text-white placeholder-slate-500 font-mono focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                Email для квитанции <span className="text-slate-500">(необязательно)</span>
+              </label>
+              <input
+                type="email"
+                value={contactEmail}
+                onChange={(e) => setContactEmail(e.target.value)}
+                placeholder={currentUser?.email || 'name@domain.com'}
+                className="w-full px-3.5 py-2.5 bg-[#07090D] border border-white/[0.09] rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+          </div>
+
+          {/* Hairline Fee & Exchange Summary */}
+          <div className="border-t border-b border-white/[0.07] py-3 space-y-1.5 text-xs text-slate-400">
+            <div className="flex items-center justify-between">
+              <span>Курс обмена</span>
+              <span className="font-mono text-slate-200 tabular-nums">{calculations.effectiveRateFormatted}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span>Комиссия сети {toNetwork.code}</span>
+              <span className="font-mono text-slate-200 tabular-nums">
+                {toNetwork.withdrawalFee} {toCurrency.symbol} · включена
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span>Комиссия сервиса</span>
+              <span className="font-mono text-slate-200 tabular-nums">
+                {rateMode === 'fixed'
+                  ? `${settings.serviceFeePercent + settings.fixedRateSpreadPercent}% (фиксация)`
+                  : `${settings.serviceFeePercent}%`}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span>Подтверждение сети</span>
+              <span className="text-slate-200 font-mono tabular-nums">
+                {fromNetwork.confirmationsRequired} {fromNetwork.confirmationsRequired === 1 ? 'блок' : 'блоков'} (~{fromNetwork.estimatedMinutes} мин)
+              </span>
+            </div>
+          </div>
+
+          {/* Terms */}
+          <div className="flex items-start gap-2.5">
+            <input
+              type="checkbox"
+              id="terms"
+              checked={termsAccepted}
+              onChange={(e) => setTermsAccepted(e.target.checked)}
+              className="mt-0.5 w-4 h-4 rounded border-white/20 bg-[#07090D] text-emerald-500 focus:ring-emerald-500"
+            />
+            <label htmlFor="terms" className="text-xs text-slate-400 cursor-pointer select-none leading-relaxed">
+              Подтверждаю корректность реквизитов и принимаю правила регламента обмена и AML-проверки.
+            </label>
+          </div>
+
+          {/* Primary Action */}
+          <button
+            type="submit"
+            disabled={!termsAccepted || !isAmountValid || !!addressError || !recipientAddress.trim() || settings.isExchangePaused}
+            className={`w-full py-3.5 px-6 rounded-xl font-bold text-sm transition-all flex items-center justify-center gap-2 ${
+              !termsAccepted || !isAmountValid || !!addressError || !recipientAddress.trim() || settings.isExchangePaused
+                ? 'bg-white/[0.06] text-slate-500 cursor-not-allowed border border-white/[0.06]'
+                : 'bg-emerald-500 hover:bg-emerald-400 text-[#04120C] shadow-lg shadow-emerald-500/15'
+            }`}
+          >
+            <span>{settings.isExchangePaused ? 'Обмен временно недоступен' : 'Перейти к оплате'}</span>
+            {!settings.isExchangePaused && <ArrowRight className="w-4 h-4" />}
+          </button>
+        </form>
+      </div>
+
+      {/* Currency Modals */}
+      <CurrencyModal
+        isOpen={isPickingFrom}
+        onClose={() => setIsPickingFrom(false)}
+        currencies={currencies}
+        selectedCurrencyId={fromCurrency.id}
+        onSelectCurrency={(c) => {
+          setFromCurrency(c);
+          setFromNetwork(c.networks[0]);
+        }}
+        title="Выберите валюту отправки"
+      />
+
+      <CurrencyModal
+        isOpen={isPickingTo}
+        onClose={() => setIsPickingTo(false)}
+        currencies={currencies}
+        selectedCurrencyId={toCurrency.id}
+        onSelectCurrency={(c) => {
+          setToCurrency(c);
+          setToNetwork(c.networks[0]);
+        }}
+        title="Выберите валюту получения"
+      />
+    </div>
+  );
+};

@@ -1,0 +1,6 @@
+{
+  "name": "KryptonEX - Онлайн Криптообменник",
+  "description": "Полноценный и безопасный сервис мгновенного обмена криптовалют с фиксированным и плавающим курсом, отслеживанием заявок и резервами.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
