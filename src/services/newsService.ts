@@ -28,6 +28,7 @@ export interface NewsItem {
 }
 
 export const DEFAULT_ECR_NEWS_ID = 'ecr-exchange-launch';
+export const DEFAULT_SBP_NEWS_ID = 'instant-sbp-payouts';
 
 export const DEFAULT_NEWS_ITEMS: NewsItem[] = [
   {
@@ -42,6 +43,20 @@ export const DEFAULT_NEWS_ITEMS: NewsItem[] = [
     active: true,
     createdAt: 1765152000000,
     updatedAt: 1765152000000,
+    isDefaultSeed: true,
+  },
+  {
+    id: DEFAULT_SBP_NEWS_ID,
+    title: 'Авто-выплаты на карты РФ, СБП и USDT TRC-20',
+    summary:
+      'Синхронизация рыночных курсов в реальном времени, фиксированные и плавающие тарифы, а также встроенный AML-контроль транзакций без задержек.',
+    tag: 'Сервис 24/7',
+    ctaLabel: 'Перейти к обмену',
+    fromCurrencyId: 'usdt',
+    toCurrencyId: 'rub',
+    active: true,
+    createdAt: 1765148400000,
+    updatedAt: 1765148400000,
     isDefaultSeed: true,
   },
 ];
@@ -184,7 +199,8 @@ export async function saveNewsItem(params: {
 export async function deleteNewsItem(newsItem: NewsItem): Promise<void> {
   const path = `news/${newsItem.id}`;
   try {
-    if (newsItem.id === DEFAULT_ECR_NEWS_ID) {
+    const isDefaultSeed = DEFAULT_NEWS_ITEMS.some((seed) => seed.id === newsItem.id);
+    if (isDefaultSeed) {
       await saveNewsItem({
         id: newsItem.id,
         title: newsItem.title,

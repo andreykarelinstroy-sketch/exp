@@ -65,6 +65,7 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
   const [activeDeposit, setActiveDeposit] = useState<DepositTransaction | null>(null);
   const [depQrUrl, setDepQrUrl] = useState('');
   const [isCreatingDeposit, setIsCreatingDeposit] = useState(false);
+  const [isSubmittingFundsSent, setIsSubmittingFundsSent] = useState(false);
 
   // Real on-chain verification state
   const [inputTxHash, setInputTxHash] = useState('');
@@ -255,12 +256,17 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
     }
   };
 
-  // Simulate Deposit Credit (instant test balance update)
-  const handleSimulateDepositCredit = async () => {
-    if (!activeDeposit) return;
-    const confirmed = await confirmDeposit(activeDeposit.id);
-    if (confirmed) {
-      setActiveDeposit(confirmed);
+  // Confirm deposit when user clicks "Средства отправлены"
+  const handleFundsSent = async () => {
+    if (!activeDeposit || isSubmittingFundsSent) return;
+    setIsSubmittingFundsSent(true);
+    try {
+      const confirmed = await confirmDeposit(activeDeposit.id);
+      if (confirmed) {
+        setActiveDeposit(confirmed);
+      }
+    } finally {
+      setIsSubmittingFundsSent(false);
     }
   };
 
@@ -927,15 +933,19 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
                     </div>
                   )}
 
-                  {/* Instant Test Deposit Button for testing without real crypto */}
+                  {/* Confirm Funds Sent Button */}
                   {activeDeposit.status === 'pending' && (
                     <div className="pt-1">
                       <button
-                        onClick={handleSimulateDepositCredit}
-                        className="w-full py-2 px-4 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition-colors flex items-center justify-center gap-2 border border-slate-700"
+                        type="button"
+                        onClick={() => void handleFundsSent()}
+                        disabled={isSubmittingFundsSent}
+                        className="min-h-[42px] w-full py-2.5 px-4 bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-50 text-emerald-300 hover:text-emerald-200 rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-2 border border-emerald-500/35"
                       >
-                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                        <span>Тестовое зачисление в 1 клик (Для быстрой проверки)</span>
+                        <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                        <span>
+                          {isSubmittingFundsSent ? 'Обработка платежа...' : 'Средства отправлены'}
+                        </span>
                       </button>
                     </div>
                   )}

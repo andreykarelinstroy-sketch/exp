@@ -3,14 +3,20 @@ import { Currency } from '../types/crypto';
 
 interface CurrencyIconProps {
   currency: Pick<Currency, 'id' | 'symbol' | 'iconBg'>;
-  size?: 'sm' | 'md' | 'lg';
+  size?: 'sm' | 'md' | 'lg' | 'xl';
 }
 
 export const CurrencyIcon: React.FC<CurrencyIconProps> = ({ currency, size = 'md' }) => {
   const dims =
-    size === 'sm' ? 'w-6 h-6' : size === 'lg' ? 'w-10 h-10' : 'w-8 h-8';
+    size === 'sm'
+      ? 'w-6 h-6'
+      : size === 'lg'
+      ? 'w-10 h-10'
+      : size === 'xl'
+      ? 'w-14 h-14 sm:w-16 sm:h-16'
+      : 'w-8 h-8';
   const glyphSize =
-    size === 'sm' ? 14 : size === 'lg' ? 20 : 16;
+    size === 'sm' ? 14 : size === 'lg' ? 20 : size === 'xl' ? 30 : 16;
 
   const renderGlyph = () => {
     switch (currency.id) {
@@ -158,7 +164,13 @@ export const CurrencyIcon: React.FC<CurrencyIconProps> = ({ currency, size = 'md
     return (
       <div
         className={`${dims} rounded-full flex items-center justify-center bg-white shrink-0 border border-white/25 shadow-inner overflow-hidden ${
-          size === 'sm' ? 'p-[3px]' : size === 'lg' ? 'p-[5px]' : 'p-[4px]'
+          size === 'sm'
+            ? 'p-[3px]'
+            : size === 'lg'
+            ? 'p-[5px]'
+            : size === 'xl'
+            ? 'p-[7px]'
+            : 'p-[4px]'
         }`}
       >
         <img
