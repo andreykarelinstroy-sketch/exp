@@ -151,6 +151,32 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["trc20Address", "erc20Address", "btcAddress", "tonAddress", "solAddress", "updatedAt"]
+    },
+    "CustomCurrency": {
+      "title": "CustomCurrency",
+      "description": "Admin-managed or custom exchange currency and network configuration",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "symbol": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "type": { "type": "string", "enum": ["crypto", "fiat"] },
+        "iconBg": { "type": "string", "maxLength": 32 },
+        "color": { "type": "string", "maxLength": 32 },
+        "usdPrice": { "type": "number" },
+        "change24h": { "type": "number" },
+        "reserve": { "type": "number" },
+        "popular": { "type": "boolean" },
+        "networkName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "networkCode": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "depositAddress": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "fee": { "type": "number" },
+        "minAmount": { "type": "number" },
+        "maxAmount": { "type": "number" },
+        "addressHint": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "symbol", "name", "type", "iconBg", "color", "usdPrice", "change24h", "reserve", "popular", "networkName", "networkCode", "depositAddress", "fee", "minAmount", "maxAmount", "updatedAt"]
     }
   },
   "firestore": {
@@ -181,6 +207,10 @@
     "/config/{docId}": {
       "schema": { "$ref": "#/entities/MasterWallets" },
       "description": "Global gateway wallet addresses"
+    },
+    "/customCurrencies/{currencyId}": {
+      "schema": { "$ref": "#/entities/CustomCurrency" },
+      "description": "Admin-managed custom exchange currencies and trading pairs"
     }
   }
 }

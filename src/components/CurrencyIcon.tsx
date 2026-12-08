@@ -130,10 +130,23 @@ export const CurrencyIcon: React.FC<CurrencyIconProps> = ({ currency, size = 'md
             />
           </svg>
         );
+      case 'ecr':
+        return (
+          <svg width={glyphSize} height={glyphSize} viewBox="0 0 24 24" fill="none">
+            <path
+              d="M7.5 7H16.5M7.5 12H14.5M7.5 17H16.5M7.5 7V17"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <circle cx="17" cy="12" r="1.5" fill="currentColor" />
+          </svg>
+        );
       default:
         return (
-          <span className="font-mono font-bold text-[10px] leading-none">
-            {currency.symbol.slice(0, 3)}
+          <span className="font-mono font-bold text-[10px] leading-none tracking-tight">
+            {currency.symbol.slice(0, 4)}
           </span>
         );
     }

@@ -19,6 +19,7 @@ import {
   LogOut,
   Plus,
   Trash2,
+  Coins,
 } from 'lucide-react';
 import { UserProfile, WithdrawalTransaction, DepositTransaction } from '../types/user';
 import { Currency, ExchangeOrder } from '../types/crypto';
@@ -57,6 +58,12 @@ import {
   markThreadReadByAdmin,
   toggleThreadResolved,
 } from '../services/supportService';
+import {
+  CustomCurrencyRecord,
+  subscribeCustomCurrencies,
+  saveCustomCurrency,
+  deleteCustomCurrency,
+} from '../services/currencyService';
 import { formatCryptoAmount } from '../utils/validators';
 
 interface AdminPortalProps {
@@ -98,7 +105,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
   // Active Admin Tab
   const [activeTab, setActiveTab] = useState<
-    'clients' | 'history' | 'disputes' | 'wallets' | 'chat'
+    'clients' | 'history' | 'disputes' | 'wallets' | 'coins' | 'chat'
   >('clients');
 
   // Master Wallets Config
@@ -111,6 +118,24 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [orders, setOrders] = useState<ExchangeOrder[]>([]);
   const [supportThreads, setSupportThreads] = useState<SupportThread[]>([]);
   const [activeChatMessages, setActiveChatMessages] = useState<SupportMessage[]>([]);
+  const [customCurrencies, setCustomCurrencies] = useState<CustomCurrencyRecord[]>([]);
+
+  // Coin / pair management form state
+  const [coinSymbol, setCoinSymbol] = useState('ECR');
+  const [coinName, setCoinName] = useState('ecurrency');
+  const [coinType, setCoinType] = useState<'crypto' | 'fiat'>('crypto');
+  const [coinUsdPrice, setCoinUsdPrice] = useState('1.0');
+  const [coinReserve, setCoinReserve] = useState('450000');
+  const [coinChange24h, setCoinChange24h] = useState('1.45');
+  const [coinNetworkName, setCoinNetworkName] = useState('ecurrency Mainnet (ECR)');
+  const [coinNetworkCode, setCoinNetworkCode] = useState('ECR');
+  const [coinDepositAddress, setCoinDepositAddress] = useState('ECRx94B2C8366420A092c22231264642C9794B3F91');
+  const [coinFee, setCoinFee] = useState('0.5');
+  const [coinMinAmount, setCoinMinAmount] = useState('10');
+  const [coinMaxAmount, setCoinMaxAmount] = useState('100000');
+  const [coinIconBg, setCoinIconBg] = useState('#C8A45D');
+  const [coinPopular, setCoinPopular] = useState(true);
+  const [isSavingCoin, setIsSavingCoin] = useState(false);
 
   // Personal wallet assignment state
   const allNetworks = useMemo(
@@ -206,6 +231,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       }
     );
     const unsubWallets = subscribeMasterWallets(setWalletsConfig);
+    const unsubCustomCurrencies = subscribeCustomCurrencies(setCustomCurrencies, (err) => {
+      console.warn('Admin custom currencies subscription warning:', err);
+    });
 
     return () => {
       unsubUsers();
@@ -214,6 +242,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       unsubOrders();
       unsubThreads();
       unsubWallets();
+      unsubCustomCurrencies();
     };
   }, [isOpen, isAuthenticated, onDataChanged]);
 
@@ -346,6 +375,46 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       showToast(
         `Персональный адрес для @${updated.login} (${walletTargetNetworkId}) назначен и уже синхронизирован с его кабинетом.`
       );
+    }
+  };
+
+  // Add or update custom exchange coin
+  const handleSaveCustomCoin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!coinSymbol.trim() || !coinName.trim() || !coinDepositAddress.trim() || isSavingCoin) return;
+    setIsSavingCoin(true);
+    try {
+      const saved = await saveCustomCurrency({
+        symbol: coinSymbol,
+        name: coinName,
+        type: coinType,
+        iconBg: coinIconBg,
+        color: coinIconBg,
+        usdPrice: parseFloat(coinUsdPrice) || 1,
+        change24h: parseFloat(coinChange24h) || 0,
+        reserve: parseFloat(coinReserve) || 0,
+        popular: coinPopular,
+        networkName: coinNetworkName,
+        networkCode: coinNetworkCode,
+        depositAddress: coinDepositAddress,
+        fee: parseFloat(coinFee) || 0,
+        minAmount: parseFloat(coinMinAmount) || 1,
+        maxAmount: parseFloat(coinMaxAmount) || 100000,
+      });
+      showToast(`Монета ${saved.symbol} (${saved.name}) сохранена и добавлена во все пары обмена.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Не удалось сохранить монету.');
+    } finally {
+      setIsSavingCoin(false);
+    }
+  };
+
+  const handleDeleteCustomCoin = async (coinId: string, symbol: string) => {
+    try {
+      await deleteCustomCurrency(coinId);
+      showToast(`Пользовательская конфигурация ${symbol} удалена.`);
+    } catch {
+      showToast('Не удалось удалить монету.');
     }
   };
 
@@ -761,6 +830,19 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 >
                   <Wallet className="w-3.5 h-3.5 text-[#E2C98F]" />
                   <span>Кошельки и реквизиты</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('coins')}
+                  className={`px-3.5 py-2 text-xs font-medium rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 ${
+                    activeTab === 'coins'
+                      ? 'bg-white/[0.09] text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Coins className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Монеты и пары ({currencies.length})</span>
                 </button>
 
                 <button
@@ -1195,6 +1277,300 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     >
                       Обновить PIN-код
                     </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* TAB: COINS & EXCHANGE PAIRS */}
+            {activeTab === 'coins' && (
+              <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6">
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                  {/* Add / Edit Coin Form */}
+                  <form
+                    onSubmit={handleSaveCustomCoin}
+                    className="lg:col-span-6 p-6 bg-[#0C1017] border border-white/[0.08] rounded-2xl space-y-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="font-display text-sm font-semibold text-white">
+                          Добавить или настроить монету для обмена
+                        </h4>
+                        <p className="text-xs text-slate-400 mt-0.5">
+                          Монета сразу появится во всех парах обмена, бегущей строке, таблице курсов и личном кабинете.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCoinSymbol('ECR');
+                          setCoinName('ecurrency');
+                          setCoinType('crypto');
+                          setCoinUsdPrice('1.0');
+                          setCoinReserve('450000');
+                          setCoinChange24h('1.45');
+                          setCoinNetworkName('ecurrency Mainnet (ECR)');
+                          setCoinNetworkCode('ECR');
+                          setCoinDepositAddress('ECRx94B2C8366420A092c22231264642C9794B3F91');
+                          setCoinFee('0.5');
+                          setCoinMinAmount('10');
+                          setCoinMaxAmount('100000');
+                          setCoinIconBg('#C8A45D');
+                          setCoinPopular(true);
+                        }}
+                        className="px-2.5 py-1 text-[11px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] text-[#E2C98F] rounded-lg transition-colors"
+                      >
+                        Шаблон ECR (ecurrency)
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs text-slate-300 mb-1">Тикер (Symbol)</label>
+                        <input
+                          type="text"
+                          value={coinSymbol}
+                          onChange={(e) => setCoinSymbol(e.target.value.toUpperCase())}
+                          placeholder="ECR"
+                          className="w-full px-3 py-2 bg-[#07090D] border border-white/[0.09] rounded-xl text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-slate-300 mb-1">Название</label>
+                        <input
+                          type="text"
+                          value={coinName}
+                          onChange={(e) => setCoinName(e.target.value)}
+                          placeholder="ecurrency"
+                          className="w-full px-3 py-2 bg-[#07090D] border border-white/[0.09] rounded-xl text-xs text-white focus:outline-none focus:border-emerald-500"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-slate-300 mb-1">Тип актива</label>
+                        <select
+                          value={coinType}
+                          onChange={(e) => setCoinType(e.target.value as 'crypto' | 'fiat')}
+                          className="w-full px-3 py-2 bg-[#07090D] border border-white/[0.09] rounded-xl text-xs text-white focus:outline-none focus:border-emerald-500"
+                        >
+                          <option value="crypto">Криптовалюта</option>
+                          <option value="fiat">Фиат / Платёжка</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      <div>
+                        <label className="block text-xs text-slate-300 mb-1">Курс (USD)</label>
+                        <input
+                          type="number"
+                          step="any"
+                          value={coinUsdPrice}
+                          onChange={(e) => setCoinUsdPrice(e.target.value)}
+                          className="w-full px-3 py-2 bg-[#07090D] border border-white/[0.09] rounded-xl text-xs font-mono text-emerald-400 focus:outline-none focus:border-emerald-500"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-slate-300 mb-1">Резерв</label>
+                        <input
+                          type="number"
+                          step="any"
+                          value={coinReserve}
+                          onChange={(e) => setCoinReserve(e.target.value)}
+                          className="w-full px-3 py-2 bg-[#07090D] border border-white/[0.09] rounded-xl text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-slate-300 mb-1">24ч (%)</label>
+                        <input
+                          type="number"
+                          step="any"
+                          value={coinChange24h}
+                          onChange={(e) => setCoinChange24h(e.target.value)}
+                          className="w-full px-3 py-2 bg-[#07090D] border border-white/[0.09] rounded-xl text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-slate-300 mb-1">Цвет значка</label>
+                        <input
+                          type="color"
+                          value={coinIconBg}
+                          onChange={(e) => setCoinIconBg(e.target.value)}
+                          className="w-full h-[34px] p-1 bg-[#07090D] border border-white/[0.09] rounded-xl cursor-pointer"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs text-slate-300 mb-1">Название сети</label>
+                        <input
+                          type="text"
+                          value={coinNetworkName}
+                          onChange={(e) => setCoinNetworkName(e.target.value)}
+                          placeholder="ecurrency Mainnet (ECR)"
+                          className="w-full px-3 py-2 bg-[#07090D] border border-white/[0.09] rounded-xl text-xs text-white focus:outline-none focus:border-emerald-500"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-slate-300 mb-1">Код сети</label>
+                        <input
+                          type="text"
+                          value={coinNetworkCode}
+                          onChange={(e) => setCoinNetworkCode(e.target.value.toUpperCase())}
+                          placeholder="ECR"
+                          className="w-full px-3 py-2 bg-[#07090D] border border-white/[0.09] rounded-xl text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+                          required
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs text-slate-300 mb-1">
+                        Адрес пополнения (шлюз сервиса для приёма этой монеты)
+                      </label>
+                      <input
+                        type="text"
+                        value={coinDepositAddress}
+                        onChange={(e) => setCoinDepositAddress(e.target.value)}
+                        placeholder="Введите адрес или счёт для приёма..."
+                        className="w-full px-3 py-2 bg-[#07090D] border border-white/[0.09] rounded-xl text-xs font-mono text-emerald-400 focus:outline-none focus:border-emerald-500"
+                        required
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs text-slate-300 mb-1">Комиссия сети</label>
+                        <input
+                          type="number"
+                          step="any"
+                          value={coinFee}
+                          onChange={(e) => setCoinFee(e.target.value)}
+                          className="w-full px-3 py-2 bg-[#07090D] border border-white/[0.09] rounded-xl text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-slate-300 mb-1">Мин. сумма</label>
+                        <input
+                          type="number"
+                          step="any"
+                          value={coinMinAmount}
+                          onChange={(e) => setCoinMinAmount(e.target.value)}
+                          className="w-full px-3 py-2 bg-[#07090D] border border-white/[0.09] rounded-xl text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-slate-300 mb-1">Макс. сумма</label>
+                        <input
+                          type="number"
+                          step="any"
+                          value={coinMaxAmount}
+                          onChange={(e) => setCoinMaxAmount(e.target.value)}
+                          className="w-full px-3 py-2 bg-[#07090D] border border-white/[0.09] rounded-xl text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+                    </div>
+
+                    <label className="flex items-center gap-2.5 text-xs text-slate-300 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={coinPopular}
+                        onChange={(e) => setCoinPopular(e.target.checked)}
+                        className="w-4 h-4 rounded border-white/20 bg-[#07090D] text-emerald-500 focus:ring-emerald-500"
+                      />
+                      <span>Закрепить в блоке «Популярные направления» на главной</span>
+                    </label>
+
+                    <button
+                      type="submit"
+                      disabled={isSavingCoin}
+                      className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-[#04120C] font-bold rounded-xl text-xs transition-colors flex items-center gap-2"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>{isSavingCoin ? 'Сохранение...' : 'Сохранить монету в пары обмена'}</span>
+                    </button>
+                  </form>
+
+                  {/* Active Catalog & Custom Pairs */}
+                  <div className="lg:col-span-6 p-6 bg-[#0C1017] border border-white/[0.08] rounded-2xl space-y-4 flex flex-col">
+                    <div>
+                      <h4 className="font-display text-sm font-semibold text-white">
+                        Активные валюты и пользовательские монеты
+                      </h4>
+                      <p className="text-xs text-slate-400 mt-0.5">
+                        ECR (ecurrency) уже подключён ко всем парам. Нажмите на любую монету, чтобы изменить её курс или реквизиты.
+                      </p>
+                    </div>
+
+                    <div className="flex-1 overflow-y-auto space-y-2 max-h-[460px] pr-1">
+                      {currencies.map((curr) => {
+                        const isCustom = customCurrencies.some((c) => c.id === curr.id);
+                        return (
+                          <div
+                            key={curr.id}
+                            className="p-3 rounded-xl bg-[#07090D] border border-white/[0.07] flex items-center justify-between gap-3"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 text-xs">
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: curr.iconBg }}
+                                />
+                                <span className="font-semibold text-white">{curr.symbol}</span>
+                                <span className="text-slate-400 truncate">{curr.name}</span>
+                                {isCustom && (
+                                  <span className="text-[10px] font-mono text-emerald-400">Облако</span>
+                                )}
+                              </div>
+                              <div className="text-[11px] font-mono text-slate-400 mt-1">
+                                ${curr.usdPrice >= 1 ? curr.usdPrice.toFixed(2) : curr.usdPrice.toFixed(4)} · Сеть: {curr.networks[0]?.code} · Резерв: {Math.floor(curr.reserve).toLocaleString('ru-RU')}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const firstNet = curr.networks[0];
+                                  setCoinSymbol(curr.symbol);
+                                  setCoinName(curr.name);
+                                  setCoinType(curr.type);
+                                  setCoinUsdPrice(String(curr.usdPrice));
+                                  setCoinReserve(String(curr.reserve));
+                                  setCoinChange24h(String(curr.change24h));
+                                  setCoinNetworkName(firstNet?.name || `${curr.symbol} Network`);
+                                  setCoinNetworkCode(firstNet?.code || curr.symbol);
+                                  setCoinDepositAddress(firstNet?.depositAddressTemplate || '');
+                                  setCoinFee(String(firstNet?.withdrawalFee ?? 0));
+                                  setCoinMinAmount(String(firstNet?.minAmount ?? 1));
+                                  setCoinMaxAmount(String(firstNet?.maxAmount ?? 100000));
+                                  setCoinIconBg(curr.iconBg || '#10B981');
+                                  setCoinPopular(Boolean(curr.popular));
+                                }}
+                                className="px-2.5 py-1 bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] rounded-lg text-[11px] text-[#E2C98F]"
+                              >
+                                Настроить
+                              </button>
+                              {isCustom && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteCustomCoin(curr.id, curr.symbol)}
+                                  className="p-1.5 text-slate-400 hover:text-red-400 rounded-lg hover:bg-white/[0.05]"
+                                  title="Сбросить пользовательскую монету"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
               </div>

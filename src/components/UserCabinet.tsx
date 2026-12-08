@@ -221,20 +221,29 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
     if (!activeDeposit) return;
     setWeb3Error(null);
     setIsWeb3Sending(true);
-    const res = await sendWeb3Transaction({
-      toAddress: activeDeposit.depositAddress,
-      amountEth: (activeDeposit.amount * selectedDepCurrency.usdPrice) / 3120,
-    });
-    setIsWeb3Sending(false);
+    try {
+      const res = await sendWeb3Transaction({
+        toAddress: activeDeposit.depositAddress,
+        amountEth: (activeDeposit.amount * selectedDepCurrency.usdPrice) / 3120,
+      });
 
-    if (res.success && res.txHash) {
-      setInputTxHash(res.txHash);
-      const confirmed = await confirmDeposit(activeDeposit.id, res.txHash);
-      if (confirmed) {
-        setActiveDeposit(confirmed);
+      if (res.success && res.txHash) {
+        setInputTxHash(res.txHash);
+        const confirmed = await confirmDeposit(activeDeposit.id, res.txHash);
+        if (confirmed) {
+          setActiveDeposit(confirmed);
+        }
+      } else if (res.error) {
+        setWeb3Error(res.error);
       }
-    } else if (res.error) {
-      setWeb3Error(res.error);
+    } catch (err) {
+      setWeb3Error(
+        err instanceof Error
+          ? err.message
+          : 'Не удалось подключиться к Web3 кошельку. Используйте перевод по адресу или QR-коду.'
+      );
+    } finally {
+      setIsWeb3Sending(false);
     }
   };
 

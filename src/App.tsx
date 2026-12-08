@@ -14,6 +14,11 @@ import { Currency, ExchangeOrder } from './types/crypto';
 import { fetchLiveRates } from './services/ratesService';
 import { getExchangeSettings, saveOrder, ExchangeSettings } from './services/orderStorage';
 import { subscribeMasterWallets } from './services/blockchainService';
+import {
+  CustomCurrencyRecord,
+  subscribeCustomCurrencies,
+  mergeCurrenciesWithCustom,
+} from './services/currencyService';
 import { Header } from './components/Header';
 import { AtmosphericBackdrop } from './components/AtmosphericBackdrop';
 import { ExchangeWidget } from './components/ExchangeWidget';
@@ -32,9 +37,17 @@ import { AdminPortal } from './components/AdminPortal';
 import { UserProfile } from './types/user';
 import { subscribeUserProfile } from './services/userService';
 import { auth, testConnection } from './firebase';
+import privateMetalCardImg from './assets/images/private_metal_card_1796639388845.jpg';
+import amlCrystalPrismImg from './assets/images/aml_crystal_prism_1796639389569.jpg';
+import vaultObsidianHardwareImg from './assets/images/vault_obsidian_hardware_1796636527433.jpg';
 
 export default function App() {
-  const [currencies, setCurrencies] = useState<Currency[]>(INITIAL_CURRENCIES);
+  const [baseCurrencies, setBaseCurrencies] = useState<Currency[]>(INITIAL_CURRENCIES);
+  const [customCurrencyRecords, setCustomCurrencyRecords] = useState<CustomCurrencyRecord[]>([]);
+  const currencies = React.useMemo(
+    () => mergeCurrenciesWithCustom(baseCurrencies, customCurrencyRecords),
+    [baseCurrencies, customCurrencyRecords]
+  );
   const [activeTab, setActiveTab] = useState<'exchange' | 'cabinet' | 'rates' | 'reserves' | 'aml' | 'faq'>('exchange');
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
@@ -59,8 +72,8 @@ export default function App() {
   const handleUpdateRates = useCallback(async () => {
     setIsRefreshingRates(true);
     try {
-      const rateMap = await fetchLiveRates(currencies);
-      setCurrencies((prev) =>
+      const rateMap = await fetchLiveRates(baseCurrencies);
+      setBaseCurrencies((prev) =>
         prev.map((c) => {
           if (rateMap[c.id]) {
             return {
@@ -76,7 +89,7 @@ export default function App() {
     } finally {
       setIsRefreshingRates(false);
     }
-  }, [currencies]);
+  }, [baseCurrencies]);
 
   // Initial and periodic rate refresh
   useEffect(() => {
@@ -92,6 +105,7 @@ export default function App() {
       const isAdminUrl =
         window.location.hash === '#admin' ||
         window.location.pathname === '/admin' ||
+        window.location.pathname.endsWith('/admin') ||
         params.has('admin');
       if (isAdminUrl) {
         setIsAdminOpen(true);
@@ -115,11 +129,15 @@ export default function App() {
     };
   }, []);
 
-  // Verify Firestore connection and sync master gateway wallets on mount
+  // Verify Firestore connection and sync master gateway wallets + custom coins on mount
   useEffect(() => {
     void testConnection();
     const unsubWallets = subscribeMasterWallets(() => {});
-    return () => unsubWallets();
+    const unsubCustomCoins = subscribeCustomCurrencies(setCustomCurrencyRecords, () => {});
+    return () => {
+      unsubWallets();
+      unsubCustomCoins();
+    };
   }, []);
 
   // Firebase Auth + real-time Cloud Firestore user profile subscription
@@ -326,8 +344,21 @@ export default function App() {
                           {[
                             { fromId: 'btc', toId: 'usdt', label: 'BTC → USDT', sub: 'Bitcoin → Tether TRC-20' },
                             { fromId: 'usdt', toId: 'rub', label: 'USDT → RUB', sub: 'Tether → СБП / Карта РФ' },
+                            { fromId: 'ecr', toId: 'usdt', label: 'ECR → USDT', sub: 'ecurrency → Tether TRC-20' },
                             { fromId: 'ton', toId: 'usdt', label: 'TON → USDT', sub: 'Toncoin → Tether' },
-                            { fromId: 'eth', toId: 'usdt', label: 'ETH → USDT', sub: 'Ethereum → Tether' },
+                            ...customCurrencyRecords
+                              .filter(
+                                (c) =>
+                                  c.popular &&
+                                  !['btc', 'usdt', 'ecr', 'ton', 'rub'].includes(c.id)
+                              )
+                              .slice(0, 2)
+                              .map((c) => ({
+                                fromId: c.id,
+                                toId: 'usdt',
+                                label: `${c.symbol} → USDT`,
+                                sub: `${c.name} → Tether`,
+                              })),
                           ].map((pair) => {
                             const f = currencies.find((c) => c.id === pair.fromId);
                             const t = currencies.find((c) => c.id === pair.toId);
@@ -436,7 +467,7 @@ export default function App() {
                     {/* Fiat & Private Card Settlement */}
                     <div className="surface-luxury rounded-2xl overflow-hidden group relative min-h-[270px] flex flex-col justify-end bg-[#07090D]">
                       <img
-                        src="/src/assets/images/private_metal_card_1796639388845.jpg"
+                        src={privateMetalCardImg}
                         alt="Премиальная банковская карта для мгновенных расчётов в рублях и по СБП"
                         referrerPolicy="no-referrer"
                         className="absolute inset-0 w-full h-full object-cover opacity-80 transition-transform duration-500 group-hover:scale-[1.03]"
@@ -472,7 +503,7 @@ export default function App() {
                     {/* AML Optical Engine */}
                     <div className="surface-luxury rounded-2xl overflow-hidden group relative min-h-[270px] flex flex-col justify-end bg-[#07090D]">
                       <img
-                        src="/src/assets/images/aml_crystal_prism_1796639389569.jpg"
+                        src={amlCrystalPrismImg}
                         alt="Оптическая система ончейн AML-аналитики транзакций и адресов"
                         referrerPolicy="no-referrer"
                         className="absolute inset-0 w-full h-full object-cover opacity-80 transition-transform duration-500 group-hover:scale-[1.03]"
@@ -547,7 +578,7 @@ export default function App() {
 
                     <div className="lg:col-span-6 relative min-h-[240px] lg:min-h-full bg-[#07090D]">
                       <img
-                        src="/src/assets/images/vault_obsidian_hardware_1796636527433.jpg"
+                        src={vaultObsidianHardwareImg}
                         alt="Аппаратный криптографический модуль хранения ликвидности KryptonEX"
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
@@ -642,7 +673,6 @@ export default function App() {
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
         onOpenSupport={() => setIsSupportOpen(true)}
-        onOpenAdmin={() => setIsAdminOpen(true)}
       />
 
       {/* Modals */}

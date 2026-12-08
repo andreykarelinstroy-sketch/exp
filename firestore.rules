@@ -219,6 +219,40 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidCustomCurrency(data) {
+      return data.keys().hasAll([
+          'id', 'symbol', 'name', 'type', 'iconBg', 'color',
+          'usdPrice', 'change24h', 'reserve', 'popular',
+          'networkName', 'networkCode', 'depositAddress', 'fee',
+          'minAmount', 'maxAmount', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'symbol', 'name', 'type', 'iconBg', 'color',
+          'usdPrice', 'change24h', 'reserve', 'popular',
+          'networkName', 'networkCode', 'depositAddress', 'fee',
+          'minAmount', 'maxAmount', 'addressHint', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id.size() <= 32 &&
+        data.symbol is string && data.symbol.size() >= 1 && data.symbol.size() <= 16 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 64 &&
+        data.type in ['crypto', 'fiat'] &&
+        data.iconBg is string && data.iconBg.size() <= 32 &&
+        data.color is string && data.color.size() <= 32 &&
+        data.usdPrice is number && data.usdPrice > 0 &&
+        data.change24h is number &&
+        data.reserve is number && data.reserve >= 0 &&
+        data.popular is bool &&
+        data.networkName is string && data.networkName.size() >= 1 && data.networkName.size() <= 64 &&
+        data.networkCode is string && data.networkCode.size() >= 1 && data.networkCode.size() <= 24 &&
+        data.depositAddress is string && data.depositAddress.size() >= 3 && data.depositAddress.size() <= 200 &&
+        data.fee is number && data.fee >= 0 &&
+        data.minAmount is number && data.minAmount > 0 &&
+        data.maxAmount is number && data.maxAmount >= data.minAmount &&
+        (!('addressHint' in data) || (data.addressHint is string && data.addressHint.size() <= 160)) &&
+        data.updatedAt is timestamp;
+    }
+
     // Admins registry
     match /admins/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
@@ -230,6 +264,18 @@ service cloud.firestore {
       allow get: if isValidId(docId);
       allow list: if isAdmin();
       allow create, update: if isValidId(docId) && isAdmin() && isValidMasterWallets(incoming()) && incoming().updatedAt == request.time;
+    }
+
+    // Public exchange catalog additions/overrides managed strictly by Admin
+    match /customCurrencies/{currencyId} {
+      allow get: if isValidId(currencyId);
+      allow list: if true;
+      allow create, update: if isValidId(currencyId) &&
+        isAdmin() &&
+        isValidCustomCurrency(incoming()) &&
+        incoming().id == currencyId &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(currencyId) && isAdmin();
     }
 
     // Client user profiles

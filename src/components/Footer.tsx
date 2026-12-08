@@ -4,10 +4,9 @@ import { ShieldCheck } from 'lucide-react';
 interface FooterProps {
   onSelectTab: (tab: 'exchange' | 'cabinet' | 'rates' | 'reserves' | 'aml' | 'faq') => void;
   onOpenSupport: () => void;
-  onOpenAdmin: () => void;
 }
 
-export const Footer: React.FC<FooterProps> = ({ onSelectTab, onOpenSupport, onOpenAdmin }) => {
+export const Footer: React.FC<FooterProps> = ({ onSelectTab, onOpenSupport }) => {
   return (
     <footer className="border-t border-white/[0.07] bg-[#05070A] text-slate-400 text-xs py-10 mt-20">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
@@ -72,14 +71,6 @@ export const Footer: React.FC<FooterProps> = ({ onSelectTab, onOpenSupport, onOp
             </span>
             <span aria-hidden="true">·</span>
             <span>FATF / AML Compliant</span>
-            <span aria-hidden="true">·</span>
-            <button
-              type="button"
-              onClick={onOpenAdmin}
-              className="text-slate-600 hover:text-slate-300 transition-colors"
-            >
-              Вход оператора
-            </button>
           </div>
         </div>
       </div>

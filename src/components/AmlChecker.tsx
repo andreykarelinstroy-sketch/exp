@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ShieldCheck, ShieldAlert, AlertTriangle, CheckCircle2, Search, ArrowRight, Info } from 'lucide-react';
 import { performAmlCheck } from '../utils/validators';
 import { AmlCheckResult } from '../types/crypto';
+import amlCrystalPrismImg from '../assets/images/aml_crystal_prism_1796639389569.jpg';
 
 export const AmlChecker: React.FC = () => {
   const [address, setAddress] = useState('');
@@ -54,7 +55,7 @@ export const AmlChecker: React.FC = () => {
 
         <div className="md:col-span-5 relative min-h-[160px] md:min-h-full bg-[#07090D]">
           <img
-            src="/src/assets/images/aml_crystal_prism_1796639389569.jpg"
+            src={amlCrystalPrismImg}
             alt="Оптическая призма AML-проверки блокчейн-адресов KryptonEX"
             referrerPolicy="no-referrer"
             className="w-full h-full object-cover"

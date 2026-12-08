@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import obsidianSilkBackdrop from '../assets/images/obsidian_silk_backdrop_1796640395594.jpg';
 
 export const AtmosphericBackdrop: React.FC = () => {
   const [imgFailed, setImgFailed] = useState(false);
@@ -12,7 +13,7 @@ export const AtmosphericBackdrop: React.FC = () => {
       <div className="relative w-full h-[780px] sm:h-[860px] bg-gradient-to-br from-[#0B0F17] via-[#05070A] to-[#07110D]">
         {!imgFailed && (
           <img
-            src="/src/assets/images/obsidian_silk_backdrop_1796640395594.jpg"
+            src={obsidianSilkBackdrop}
             alt=""
             referrerPolicy="no-referrer"
             onError={() => setImgFailed(true)}
@@ -47,60 +48,73 @@ export const AtmosphericBackdrop: React.FC = () => {
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
         preserveAspectRatio="xMidYMin slice"
-        className="absolute top-0 left-0 w-full h-[900px] opacity-80"
+        className="absolute top-0 left-0 w-full h-[900px] opacity-90"
       >
         <defs>
           <radialGradient id="ringFadeGold" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="#E2C98F" stopOpacity="0.18" />
-            <stop offset="65%" stopColor="#E2C98F" stopOpacity="0.06" />
+            <stop offset="0%" stopColor="#E2C98F" stopOpacity="0.22" />
+            <stop offset="65%" stopColor="#E2C98F" stopOpacity="0.07" />
             <stop offset="100%" stopColor="#E2C98F" stopOpacity="0" />
           </radialGradient>
           <radialGradient id="ringFadeEmerald" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="#10B981" stopOpacity="0.2" />
-            <stop offset="70%" stopColor="#10B981" stopOpacity="0.05" />
+            <stop offset="0%" stopColor="#10B981" stopOpacity="0.24" />
+            <stop offset="70%" stopColor="#10B981" stopOpacity="0.06" />
             <stop offset="100%" stopColor="#10B981" stopOpacity="0" />
           </radialGradient>
           <linearGradient id="sweepGold" x1="0" y1="0" x2="1440" y2="900" gradientUnits="userSpaceOnUse">
             <stop offset="0%" stopColor="#E2C98F" stopOpacity="0" />
-            <stop offset="45%" stopColor="#E2C98F" stopOpacity="0.14" />
-            <stop offset="75%" stopColor="#10B981" stopOpacity="0.12" />
+            <stop offset="45%" stopColor="#E2C98F" stopOpacity="0.18" />
+            <stop offset="75%" stopColor="#10B981" stopOpacity="0.16" />
+            <stop offset="100%" stopColor="#10B981" stopOpacity="0" />
+          </linearGradient>
+          <linearGradient id="verticalBeam" x1="0" y1="0" x2="0" y2="900" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#E2C98F" stopOpacity="0" />
+            <stop offset="35%" stopColor="#E2C98F" stopOpacity="0.12" />
             <stop offset="100%" stopColor="#10B981" stopOpacity="0" />
           </linearGradient>
         </defs>
 
         {/* Orbital concentric geometry centered behind terminal */}
-        <circle cx="1040" cy="310" r="420" stroke="url(#ringFadeEmerald)" strokeWidth="1" />
-        <circle cx="1040" cy="310" r="315" stroke="url(#ringFadeGold)" strokeWidth="0.9" strokeDasharray="3 7" />
-        <circle cx="1040" cy="310" r="210" stroke="url(#ringFadeEmerald)" strokeWidth="0.8" />
+        <circle cx="1040" cy="310" r="460" stroke="url(#ringFadeEmerald)" strokeWidth="1" />
+        <circle cx="1040" cy="310" r="350" stroke="url(#ringFadeGold)" strokeWidth="0.95" strokeDasharray="3 7" />
+        <circle cx="1040" cy="310" r="235" stroke="url(#ringFadeEmerald)" strokeWidth="0.85" />
+        <circle cx="1040" cy="310" r="130" stroke="url(#ringFadeGold)" strokeWidth="0.65" strokeOpacity="0.55" />
 
-        {/* Architectural sweeping meridian curves */}
+        {/* Architectural vertical & meridian lines */}
+        <line x1="720" y1="0" x2="720" y2="860" stroke="url(#verticalBeam)" strokeWidth="0.75" />
         <path
           d="M -120 640 C 310 510, 680 180, 1560 95"
           stroke="url(#sweepGold)"
-          strokeWidth="1.1"
+          strokeWidth="1.2"
         />
         <path
           d="M -80 715 C 370 570, 740 245, 1580 185"
           stroke="url(#sweepGold)"
-          strokeWidth="0.75"
-          strokeOpacity="0.65"
+          strokeWidth="0.8"
+          strokeOpacity="0.7"
+        />
+        <path
+          d="M -160 540 C 260 440, 650 110, 1480 35"
+          stroke="url(#sweepGold)"
+          strokeWidth="0.6"
+          strokeOpacity="0.45"
         />
 
         {/* Subtle dial precision ticks around upper-right arc */}
-        <g stroke="#E2C98F" strokeOpacity="0.16" strokeWidth="1">
-          <line x1="1040" y1="100" x2="1040" y2="112" />
-          <line x1="1250" y1="310" x2="1238" y2="310" />
-          <line x1="830" y1="310" x2="842" y2="310" />
-          <line x1="1040" y1="520" x2="1040" y2="508" />
+        <g stroke="#E2C98F" strokeOpacity="0.22" strokeWidth="1">
+          <line x1="1040" y1="75" x2="1040" y2="92" />
+          <line x1="1275" y1="310" x2="1258" y2="310" />
+          <line x1="805" y1="310" x2="822" y2="310" />
+          <line x1="1040" y1="545" x2="1040" y2="528" />
         </g>
       </svg>
 
       {/* Lower Section Ambient Glow for Mid/Bottom Showcase Continuity */}
       <div
-        className="absolute top-[980px] left-1/2 -translate-x-1/2 w-[960px] h-[520px] rounded-full blur-3xl opacity-60"
+        className="absolute top-[920px] left-1/2 -translate-x-1/2 w-[1040px] h-[540px] rounded-full blur-3xl opacity-75"
         style={{
           background:
-            'radial-gradient(ellipse at center, rgba(226, 201, 143, 0.045) 0%, rgba(16, 185, 129, 0.035) 45%, transparent 72%)',
+            'radial-gradient(ellipse at center, rgba(226, 201, 143, 0.055) 0%, rgba(16, 185, 129, 0.045) 45%, transparent 72%)',
         }}
       />
     </div>

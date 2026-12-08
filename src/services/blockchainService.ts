@@ -287,17 +287,24 @@ export async function sendWeb3Transaction(params: {
   toAddress: string;
   amountEth: number;
 }): Promise<{ success: boolean; txHash?: string; error?: string }> {
-  const win = window as unknown as { ethereum?: { request: (args: unknown) => Promise<unknown> } };
-  if (!win.ethereum) {
+  const win = window as unknown as { ethereum?: { request?: (args: unknown) => Promise<unknown> } };
+  if (!win.ethereum || typeof win.ethereum.request !== 'function') {
     return {
       success: false,
-      error: 'Web3 кошелек (MetaMask / TrustWallet) не обнаружен в браузере. Вы можете отправить средства вручную по QR-коду или адресу.',
+      error:
+        'Web3 кошелек (MetaMask / TrustWallet) не обнаружен в браузере. Вы можете отправить средства вручную по QR-коду или адресу.',
     };
   }
 
   try {
     const accounts = (await win.ethereum.request({ method: 'eth_requestAccounts' })) as string[];
-    const from = accounts[0];
+    const from = accounts?.[0];
+    if (!from) {
+      return {
+        success: false,
+        error: 'Не удалось получить активный аккаунт Web3 кошелька. Попробуйте разблокировать расширение или перевести по адресу.',
+      };
+    }
 
     const wei = Math.floor(params.amountEth * 1e18);
     const hexValue = '0x' + wei.toString(16);
@@ -315,10 +322,17 @@ export async function sendWeb3Transaction(params: {
 
     return { success: true, txHash };
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Пользователь отклонил транзакцию в кошельке';
+    const rawMsg = err instanceof Error ? err.message : String(err || '');
+    if (rawMsg.toLowerCase().includes('metamask') || rawMsg.toLowerCase().includes('connect')) {
+      return {
+        success: false,
+        error:
+          'Расширение MetaMask не смогло подключиться к этой вкладке (часто случается в режиме предпросмотра). Отправьте средства вручную по указанному адресу или откройте сайт напрямую.',
+      };
+    }
     return {
       success: false,
-      error: msg,
+      error: rawMsg || 'Пользователь отклонил транзакцию в кошельке',
     };
   }
 }

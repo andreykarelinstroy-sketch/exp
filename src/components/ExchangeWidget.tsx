@@ -8,7 +8,7 @@ import {
   Lock,
   ArrowRight,
 } from 'lucide-react';
-import { Currency, CurrencyNetwork, RateMode, ExchangeOrder } from '../types/crypto';
+import { Currency, RateMode, ExchangeOrder } from '../types/crypto';
 import { calculateExchangeAmounts } from '../services/ratesService';
 import { validateRecipientAddress, generateOrderId, generateDepositAddress } from '../utils/validators';
 import { CurrencyModal } from './CurrencyModal';
@@ -33,15 +33,28 @@ export const ExchangeWidget: React.FC<ExchangeWidgetProps> = ({
   preselectedToId = 'usdt',
   currentUser,
 }) => {
-  const [fromCurrency, setFromCurrency] = useState<Currency>(() => {
-    return currencies.find((c) => c.id === preselectedFromId) || currencies[1];
-  });
-  const [toCurrency, setToCurrency] = useState<Currency>(() => {
-    return currencies.find((c) => c.id === preselectedToId) || currencies[0];
-  });
+  const [fromCurrencyId, setFromCurrencyId] = useState<string>(preselectedFromId);
+  const [toCurrencyId, setToCurrencyId] = useState<string>(preselectedToId);
+  const [fromNetworkId, setFromNetworkId] = useState<string>('');
+  const [toNetworkId, setToNetworkId] = useState<string>('');
 
-  const [fromNetwork, setFromNetwork] = useState<CurrencyNetwork>(() => fromCurrency.networks[0]);
-  const [toNetwork, setToNetwork] = useState<CurrencyNetwork>(() => toCurrency.networks[0]);
+  const fromCurrency = useMemo(
+    () => currencies.find((c) => c.id === fromCurrencyId) || currencies[1] || currencies[0],
+    [currencies, fromCurrencyId]
+  );
+  const toCurrency = useMemo(
+    () => currencies.find((c) => c.id === toCurrencyId) || currencies[0],
+    [currencies, toCurrencyId]
+  );
+
+  const fromNetwork = useMemo(
+    () => fromCurrency.networks.find((n) => n.id === fromNetworkId) || fromCurrency.networks[0],
+    [fromCurrency, fromNetworkId]
+  );
+  const toNetwork = useMemo(
+    () => toCurrency.networks.find((n) => n.id === toNetworkId) || toCurrency.networks[0],
+    [toCurrency, toNetworkId]
+  );
 
   const [sendAmount, setSendAmount] = useState<string>('0.1');
   const [rateMode, setRateMode] = useState<RateMode>('float');
@@ -59,29 +72,27 @@ export const ExchangeWidget: React.FC<ExchangeWidgetProps> = ({
   useEffect(() => {
     const nextFrom = currencies.find((c) => c.id === preselectedFromId);
     const nextTo = currencies.find((c) => c.id === preselectedToId);
-    if (nextFrom && nextFrom.id !== fromCurrency.id) {
-      setFromCurrency(nextFrom);
-      setFromNetwork(nextFrom.networks[0]);
-      setSendAmount(nextFrom.id === 'btc' ? '0.1' : nextFrom.id === 'eth' ? '1' : nextFrom.id === 'rub' ? '50000' : '500');
+    if (nextFrom && nextFrom.id !== fromCurrencyId) {
+      setFromCurrencyId(nextFrom.id);
+      setFromNetworkId(nextFrom.networks[0]?.id || '');
+      setSendAmount(
+        nextFrom.id === 'btc'
+          ? '0.1'
+          : nextFrom.id === 'eth'
+          ? '1'
+          : nextFrom.id === 'rub'
+          ? '50000'
+          : nextFrom.usdPrice >= 100
+          ? '1'
+          : '250'
+      );
     }
-    if (nextTo && nextTo.id !== toCurrency.id) {
-      setToCurrency(nextTo);
-      setToNetwork(nextTo.networks[0]);
+    if (nextTo && nextTo.id !== toCurrencyId) {
+      setToCurrencyId(nextTo.id);
+      setToNetworkId(nextTo.networks[0]?.id || '');
       setRecipientAddress('');
     }
   }, [preselectedFromId, preselectedToId]);
-
-  useEffect(() => {
-    if (!fromCurrency.networks.some((n) => n.id === fromNetwork.id)) {
-      setFromNetwork(fromCurrency.networks[0]);
-    }
-  }, [fromCurrency, fromNetwork]);
-
-  useEffect(() => {
-    if (!toCurrency.networks.some((n) => n.id === toNetwork.id)) {
-      setToNetwork(toCurrency.networks[0]);
-    }
-  }, [toCurrency, toNetwork]);
 
   const numSend = parseFloat(sendAmount) || 0;
 
@@ -109,15 +120,15 @@ export const ExchangeWidget: React.FC<ExchangeWidgetProps> = ({
   }, [recipientAddress, toNetwork, recipientMemo]);
 
   const handleSwapCurrencies = () => {
-    const tempCurr = fromCurrency;
-    const tempNet = fromNetwork;
-    setFromCurrency(toCurrency);
-    setFromNetwork(toNetwork);
-    setToCurrency(tempCurr);
-    setToNetwork(tempNet);
+    const prevFromId = fromCurrency.id;
+    const prevFromNetId = fromNetwork.id;
+    setFromCurrencyId(toCurrency.id);
+    setFromNetworkId(toNetwork.id);
+    setToCurrencyId(prevFromId);
+    setToNetworkId(prevFromNetId);
 
     if (calculations.toAmount > 0) {
-      setSendAmount(calculations.toAmount.toFixed(4));
+      setSendAmount(calculations.toAmount >= 1 ? calculations.toAmount.toFixed(2) : calculations.toAmount.toFixed(4));
     }
     setRecipientAddress('');
   };
@@ -276,10 +287,7 @@ export const ExchangeWidget: React.FC<ExchangeWidgetProps> = ({
                   <span className="text-[11px] text-slate-400">Сеть отправки</span>
                   <select
                     value={fromNetwork.id}
-                    onChange={(e) => {
-                      const net = fromCurrency.networks.find((n) => n.id === e.target.value);
-                      if (net) setFromNetwork(net);
-                    }}
+                    onChange={(e) => setFromNetworkId(e.target.value)}
                     className="bg-[#0D1118] text-xs text-slate-200 border border-white/[0.1] rounded-lg px-2.5 py-1 focus:outline-none focus:border-emerald-500"
                   >
                     {fromCurrency.networks.map((n) => (
@@ -341,10 +349,7 @@ export const ExchangeWidget: React.FC<ExchangeWidgetProps> = ({
                   <span className="text-[11px] text-slate-400">Сеть получения</span>
                   <select
                     value={toNetwork.id}
-                    onChange={(e) => {
-                      const net = toCurrency.networks.find((n) => n.id === e.target.value);
-                      if (net) setToNetwork(net);
-                    }}
+                    onChange={(e) => setToNetworkId(e.target.value)}
                     className="bg-[#0D1118] text-xs text-slate-200 border border-white/[0.1] rounded-lg px-2.5 py-1 focus:outline-none focus:border-emerald-500"
                   >
                     {toCurrency.networks.map((n) => (
@@ -490,8 +495,12 @@ export const ExchangeWidget: React.FC<ExchangeWidgetProps> = ({
         currencies={currencies}
         selectedCurrencyId={fromCurrency.id}
         onSelectCurrency={(c) => {
-          setFromCurrency(c);
-          setFromNetwork(c.networks[0]);
+          if (c.id === toCurrency.id) {
+            handleSwapCurrencies();
+            return;
+          }
+          setFromCurrencyId(c.id);
+          setFromNetworkId(c.networks[0]?.id || '');
         }}
         title="Выберите валюту отправки"
       />
@@ -502,8 +511,13 @@ export const ExchangeWidget: React.FC<ExchangeWidgetProps> = ({
         currencies={currencies}
         selectedCurrencyId={toCurrency.id}
         onSelectCurrency={(c) => {
-          setToCurrency(c);
-          setToNetwork(c.networks[0]);
+          if (c.id === fromCurrency.id) {
+            handleSwapCurrencies();
+            return;
+          }
+          setToCurrencyId(c.id);
+          setToNetworkId(c.networks[0]?.id || '');
+          setRecipientAddress('');
         }}
         title="Выберите валюту получения"
       />
