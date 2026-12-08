@@ -19,9 +19,15 @@ import {
   subscribeCustomCurrencies,
   mergeCurrenciesWithCustom,
 } from './services/currencyService';
+import {
+  NewsItem,
+  subscribeNewsItems,
+  mergeNewsWithDefaults,
+} from './services/newsService';
 import { Header } from './components/Header';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { AtmosphericBackdrop } from './components/AtmosphericBackdrop';
+import { NewsCarousel } from './components/NewsCarousel';
 import { ExchangeWidget } from './components/ExchangeWidget';
 import { OrderProcessingView } from './components/OrderProcessingView';
 import { OrderLookupModal } from './components/OrderLookupModal';
@@ -54,6 +60,11 @@ export default function App() {
   const currencies = React.useMemo(
     () => mergeCurrenciesWithCustom(baseCurrencies, customCurrencyRecords),
     [baseCurrencies, customCurrencyRecords]
+  );
+  const [cloudNewsItems, setCloudNewsItems] = useState<NewsItem[]>([]);
+  const newsItems = React.useMemo(
+    () => mergeNewsWithDefaults(cloudNewsItems),
+    [cloudNewsItems]
   );
   const [activeTab, setActiveTab] = useState<'exchange' | 'cabinet' | 'rates' | 'reserves' | 'aml' | 'faq'>('exchange');
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
@@ -188,14 +199,16 @@ export default function App() {
     activeTab,
   ]);
 
-  // Verify Firestore connection and sync master gateway wallets + custom coins on mount
+  // Verify Firestore connection and sync master gateway wallets, custom coins, and news on mount
   useEffect(() => {
     void testConnection();
     const unsubWallets = subscribeMasterWallets(() => {});
     const unsubCustomCoins = subscribeCustomCurrencies(setCustomCurrencyRecords, () => {});
+    const unsubNews = subscribeNewsItems(setCloudNewsItems, () => {});
     return () => {
       unsubWallets();
       unsubCustomCoins();
+      unsubNews();
     };
   }, []);
 
@@ -340,6 +353,21 @@ export default function App() {
                 />
               ) : (
                 <>
+                  {/* News & Announcements Carousel on Home Screen */}
+                  <NewsCarousel
+                    items={newsItems}
+                    currencies={currencies}
+                    onQuickAction={(fromId, toId) => {
+                      if (fromId && currencies.some((c) => c.id === fromId)) {
+                        setPreselectedFrom(fromId);
+                      }
+                      if (toId && currencies.some((c) => c.id === toId)) {
+                        setPreselectedTo(toId);
+                      }
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                  />
+
                   {/* Compact Mobile Hero Intro above Exchange Widget */}
                   <div className="lg:hidden space-y-1.5 pt-0.5">
                     <p className="text-[11px] font-medium text-[#E2C98F] tracking-wide">

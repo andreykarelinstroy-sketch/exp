@@ -253,6 +253,27 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidNewsItem(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'summary', 'tag', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'summary', 'tag', 'ctaLabel',
+          'fromCurrencyId', 'toCurrencyId', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id.size() <= 64 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 600 &&
+        data.tag is string && data.tag.size() >= 1 && data.tag.size() <= 40 &&
+        (!('ctaLabel' in data) || (data.ctaLabel is string && data.ctaLabel.size() <= 48)) &&
+        (!('fromCurrencyId' in data) || (data.fromCurrencyId is string && data.fromCurrencyId.size() <= 32)) &&
+        (!('toCurrencyId' in data) || (data.toCurrencyId is string && data.toCurrencyId.size() <= 32)) &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // Admins registry
     match /admins/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
@@ -276,6 +297,25 @@ service cloud.firestore {
         incoming().id == currencyId &&
         incoming().updatedAt == request.time;
       allow delete: if isValidId(currencyId) && isAdmin();
+    }
+
+    // Public news announcements carousel managed strictly by Admin
+    match /news/{newsId} {
+      allow get: if isValidId(newsId);
+      allow list: if true;
+      allow create: if isValidId(newsId) &&
+        isAdmin() &&
+        isValidNewsItem(incoming()) &&
+        incoming().id == newsId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(newsId) &&
+        isAdmin() &&
+        isValidNewsItem(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(newsId) && isAdmin();
     }
 
     // Client user profiles

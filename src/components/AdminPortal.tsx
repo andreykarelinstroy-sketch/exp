@@ -20,6 +20,10 @@ import {
   Plus,
   Trash2,
   Coins,
+  Megaphone,
+  Eye,
+  EyeOff,
+  Pencil,
 } from 'lucide-react';
 import { UserProfile, WithdrawalTransaction, DepositTransaction } from '../types/user';
 import { Currency, ExchangeOrder } from '../types/crypto';
@@ -64,6 +68,13 @@ import {
   saveCustomCurrency,
   deleteCustomCurrency,
 } from '../services/currencyService';
+import {
+  NewsItem,
+  subscribeNewsItems,
+  mergeNewsWithDefaults,
+  saveNewsItem,
+  deleteNewsItem,
+} from '../services/newsService';
 import { formatCryptoAmount } from '../utils/validators';
 
 interface AdminPortalProps {
@@ -105,7 +116,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
   // Active Admin Tab
   const [activeTab, setActiveTab] = useState<
-    'clients' | 'history' | 'disputes' | 'wallets' | 'coins' | 'chat'
+    'clients' | 'history' | 'disputes' | 'wallets' | 'coins' | 'news' | 'chat'
   >('clients');
 
   // Master Wallets Config
@@ -119,6 +130,20 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [supportThreads, setSupportThreads] = useState<SupportThread[]>([]);
   const [activeChatMessages, setActiveChatMessages] = useState<SupportMessage[]>([]);
   const [customCurrencies, setCustomCurrencies] = useState<CustomCurrencyRecord[]>([]);
+  const [cloudNewsItems, setCloudNewsItems] = useState<NewsItem[]>([]);
+
+  const adminNewsItems = useMemo(() => mergeNewsWithDefaults(cloudNewsItems), [cloudNewsItems]);
+
+  // News carousel management form state
+  const [editingNewsId, setEditingNewsId] = useState<string | undefined>(undefined);
+  const [newsTitle, setNewsTitle] = useState('');
+  const [newsTag, setNewsTag] = useState('Обновление');
+  const [newsSummary, setNewsSummary] = useState('');
+  const [newsCtaLabel, setNewsCtaLabel] = useState('Обменять сейчас');
+  const [newsFromCurrencyId, setNewsFromCurrencyId] = useState('ecr');
+  const [newsToCurrencyId, setNewsToCurrencyId] = useState('usdt');
+  const [newsActive, setNewsActive] = useState(true);
+  const [isSavingNews, setIsSavingNews] = useState(false);
 
   // Coin / pair management form state
   const [coinSymbol, setCoinSymbol] = useState('ECR');
@@ -235,6 +260,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     const unsubCustomCurrencies = subscribeCustomCurrencies(setCustomCurrencies, (err) => {
       console.warn('Admin custom currencies subscription warning:', err);
     });
+    const unsubNews = subscribeNewsItems(setCloudNewsItems, (err) => {
+      console.warn('Admin news subscription warning:', err);
+    });
 
     return () => {
       unsubUsers();
@@ -244,6 +272,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       unsubThreads();
       unsubWallets();
       unsubCustomCurrencies();
+      unsubNews();
     };
   }, [isOpen, isAuthenticated, onDataChanged]);
 
@@ -420,6 +449,73 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       showToast(`Пользовательская конфигурация ${symbol} удалена.`);
     } catch {
       showToast('Не удалось удалить монету.');
+    }
+  };
+
+  const resetNewsForm = () => {
+    setEditingNewsId(undefined);
+    setNewsTitle('');
+    setNewsTag('Обновление');
+    setNewsSummary('');
+    setNewsCtaLabel('Обменять сейчас');
+    setNewsFromCurrencyId('ecr');
+    setNewsToCurrencyId('usdt');
+    setNewsActive(true);
+  };
+
+  const handleSaveNews = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newsTitle.trim() || !newsSummary.trim() || isSavingNews) return;
+    setIsSavingNews(true);
+    try {
+      await saveNewsItem({
+        id: editingNewsId,
+        title: newsTitle,
+        summary: newsSummary,
+        tag: newsTag,
+        ctaLabel: newsCtaLabel.trim() || undefined,
+        fromCurrencyId: newsFromCurrencyId || undefined,
+        toCurrencyId: newsToCurrencyId || undefined,
+        active: newsActive,
+      });
+      showToast(
+        editingNewsId
+          ? 'Новость обновлена в карусели на главной странице.'
+          : 'Новость опубликована в карусели на главной странице.'
+      );
+      resetNewsForm();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Не удалось сохранить новость.');
+    } finally {
+      setIsSavingNews(false);
+    }
+  };
+
+  const handleToggleNewsActive = async (item: NewsItem) => {
+    try {
+      await saveNewsItem({
+        id: item.id,
+        title: item.title,
+        summary: item.summary,
+        tag: item.tag,
+        ctaLabel: item.ctaLabel,
+        fromCurrencyId: item.fromCurrencyId,
+        toCurrencyId: item.toCurrencyId,
+        active: !item.active,
+      });
+      showToast(!item.active ? 'Новость показана на главной.' : 'Новость скрыта с главной.');
+    } catch {
+      showToast('Не удалось изменить видимость новости.');
+    }
+  };
+
+  const handleDeleteNews = async (item: NewsItem) => {
+    try {
+      await deleteNewsItem(item);
+      if (editingNewsId === item.id) resetNewsForm();
+      showToast('Новость убрана из карусели.');
+    } catch {
+      showToast('Не удалось удалить новость.');
     }
   };
 
@@ -847,6 +943,19 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 >
                   <Coins className="w-3.5 h-3.5 text-emerald-400" />
                   <span>Монеты и пары ({currencies.length})</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('news')}
+                  className={`px-3.5 py-2 text-xs font-medium rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 ${
+                    activeTab === 'news'
+                      ? 'bg-white/[0.09] text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Megaphone className="w-3.5 h-3.5 text-[#E2C98F]" />
+                  <span>Новости ({adminNewsItems.filter((n) => n.active).length})</span>
                 </button>
 
                 <button
@@ -1579,6 +1688,239 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                           </div>
                         );
                       })}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* TAB: NEWS CAROUSEL MANAGEMENT */}
+            {activeTab === 'news' && (
+              <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6">
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                  {/* Add / Edit News Form */}
+                  <form
+                    onSubmit={handleSaveNews}
+                    className="lg:col-span-6 p-5 sm:p-6 bg-[#0C1017] border border-white/[0.08] rounded-2xl space-y-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="font-display text-sm font-semibold text-white">
+                          {editingNewsId ? 'Редактировать новость карусели' : 'Добавить новость на главный экран'}
+                        </h4>
+                        <p className="text-xs text-slate-400 mt-0.5">
+                          Слайд сразу появится в новостной карусели вверху главной страницы.
+                        </p>
+                      </div>
+                      {editingNewsId && (
+                        <button
+                          type="button"
+                          onClick={resetNewsForm}
+                          className="px-2.5 py-1 text-[11px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] text-slate-300 rounded-lg transition-colors"
+                        >
+                          Отменить редактирование
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs text-slate-300 mb-1">Заголовок новости</label>
+                        <input
+                          type="text"
+                          value={newsTitle}
+                          onChange={(e) => setNewsTitle(e.target.value)}
+                          placeholder="Например: Снижена комиссия на обмен USDT → RUB"
+                          maxLength={160}
+                          className="w-full px-3 py-2 bg-[#07090D] border border-white/[0.09] rounded-xl text-base sm:text-xs text-white focus:outline-none focus:border-emerald-500"
+                          required
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs text-slate-300 mb-1">Рубрика / Тег</label>
+                        <input
+                          type="text"
+                          value={newsTag}
+                          onChange={(e) => setNewsTag(e.target.value)}
+                          placeholder="Новое направление"
+                          maxLength={40}
+                          className="w-full px-3 py-2 bg-[#07090D] border border-white/[0.09] rounded-xl text-base sm:text-xs text-[#E2C98F] focus:outline-none focus:border-emerald-500"
+                          required
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs text-slate-300 mb-1">Текст новости</label>
+                      <textarea
+                        rows={3}
+                        value={newsSummary}
+                        onChange={(e) => setNewsSummary(e.target.value)}
+                        placeholder="Кратко опишите новость или новое направление обмена..."
+                        maxLength={600}
+                        className="w-full px-3 py-2 bg-[#07090D] border border-white/[0.09] rounded-xl text-base sm:text-xs text-white focus:outline-none focus:border-emerald-500 resize-none"
+                        required
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs text-slate-300 mb-1">Кнопка (необязательно)</label>
+                        <input
+                          type="text"
+                          value={newsCtaLabel}
+                          onChange={(e) => setNewsCtaLabel(e.target.value)}
+                          placeholder="Обменять ECR"
+                          maxLength={48}
+                          className="w-full px-3 py-2 bg-[#07090D] border border-white/[0.09] rounded-xl text-base sm:text-xs text-white focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-slate-300 mb-1">Монета «Отдаёте»</label>
+                        <select
+                          value={newsFromCurrencyId}
+                          onChange={(e) => setNewsFromCurrencyId(e.target.value)}
+                          className="w-full px-3 py-2 bg-[#07090D] border border-white/[0.09] rounded-xl text-base sm:text-xs text-white focus:outline-none focus:border-emerald-500"
+                        >
+                          <option value="">Без привязки</option>
+                          {currencies.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.symbol} · {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs text-slate-300 mb-1">Монета «Получаете»</label>
+                        <select
+                          value={newsToCurrencyId}
+                          onChange={(e) => setNewsToCurrencyId(e.target.value)}
+                          className="w-full px-3 py-2 bg-[#07090D] border border-white/[0.09] rounded-xl text-base sm:text-xs text-white focus:outline-none focus:border-emerald-500"
+                        >
+                          <option value="">По умолчанию</option>
+                          {currencies.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.symbol} · {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <label className="flex items-center gap-2.5 text-xs text-slate-300 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={newsActive}
+                        onChange={(e) => setNewsActive(e.target.checked)}
+                        className="w-4 h-4 rounded border-white/20 bg-[#07090D] text-emerald-500 focus:ring-emerald-500"
+                      />
+                      <span>Показывать слайд в карусели на главной</span>
+                    </label>
+
+                    <button
+                      type="submit"
+                      disabled={isSavingNews}
+                      className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-[#04120C] font-bold rounded-xl text-xs transition-colors flex items-center gap-2"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>
+                        {isSavingNews
+                          ? 'Публикация...'
+                          : editingNewsId
+                          ? 'Сохранить изменения'
+                          : 'Опубликовать в карусель'}
+                      </span>
+                    </button>
+                  </form>
+
+                  {/* Published Slides List */}
+                  <div className="lg:col-span-6 p-5 sm:p-6 bg-[#0C1017] border border-white/[0.08] rounded-2xl space-y-4 flex flex-col">
+                    <div>
+                      <h4 className="font-display text-sm font-semibold text-white">
+                        Слайды карусели новостей ({adminNewsItems.length})
+                      </h4>
+                      <p className="text-xs text-slate-400 mt-0.5">
+                        Управляйте порядком и видимостью новостей на главной странице обменника.
+                      </p>
+                    </div>
+
+                    <div className="flex-1 overflow-y-auto space-y-2.5 max-h-[460px] pr-1">
+                      {adminNewsItems.map((item) => (
+                        <div
+                          key={item.id}
+                          className={`p-3.5 rounded-xl border space-y-2 transition-colors ${
+                            item.active
+                              ? 'bg-[#07090D] border-white/[0.08]'
+                              : 'bg-[#07090D]/50 border-white/[0.04] opacity-70'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                                <span className="font-medium text-[#E2C98F]">{item.tag}</span>
+                                <span aria-hidden="true" className="text-slate-600">·</span>
+                                <span className={item.active ? 'text-emerald-400 font-medium' : 'text-slate-500'}>
+                                  {item.active ? 'В карусели' : 'Скрыта'}
+                                </span>
+                                <span aria-hidden="true" className="text-slate-600">·</span>
+                                <span className="font-mono text-slate-500">
+                                  {new Date(item.createdAt).toLocaleDateString('ru-RU')}
+                                </span>
+                              </div>
+                              <h5 className="text-xs sm:text-sm font-semibold text-white leading-snug">
+                                {item.title}
+                              </h5>
+                              <p className="text-[11px] text-slate-400 leading-relaxed">
+                                {item.summary}
+                              </p>
+                              {item.ctaLabel && (
+                                <div className="text-[10px] font-mono text-emerald-400/90">
+                                  Кнопка: «{item.ctaLabel}»
+                                  {item.fromCurrencyId ? ` · ${item.fromCurrencyId.toUpperCase()}` : ''}
+                                  {item.toCurrencyId ? ` → ${item.toCurrencyId.toUpperCase()}` : ''}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingNewsId(item.id);
+                                  setNewsTitle(item.title);
+                                  setNewsTag(item.tag);
+                                  setNewsSummary(item.summary);
+                                  setNewsCtaLabel(item.ctaLabel || '');
+                                  setNewsFromCurrencyId(item.fromCurrencyId || '');
+                                  setNewsToCurrencyId(item.toCurrencyId || '');
+                                  setNewsActive(item.active);
+                                }}
+                                className="p-1.5 text-slate-300 hover:text-[#E2C98F] rounded-lg hover:bg-white/[0.06]"
+                                title="Редактировать"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleToggleNewsActive(item)}
+                                className="p-1.5 text-slate-300 hover:text-emerald-400 rounded-lg hover:bg-white/[0.06]"
+                                title={item.active ? 'Скрыть с главной' : 'Показать на главной'}
+                              >
+                                {item.active ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteNews(item)}
+                                className="p-1.5 text-slate-400 hover:text-red-400 rounded-lg hover:bg-white/[0.06]"
+                                title="Удалить новость"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 </div>

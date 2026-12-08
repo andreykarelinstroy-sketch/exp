@@ -177,6 +177,24 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "symbol", "name", "type", "iconBg", "color", "usdPrice", "change24h", "reserve", "popular", "networkName", "networkCode", "depositAddress", "fee", "minAmount", "maxAmount", "updatedAt"]
+    },
+    "NewsItem": {
+      "title": "NewsItem",
+      "description": "Public news announcement slide displayed in the home page carousel",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "tag": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "ctaLabel": { "type": "string", "maxLength": 48 },
+        "fromCurrencyId": { "type": "string", "maxLength": 32 },
+        "toCurrencyId": { "type": "string", "maxLength": 32 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "summary", "tag", "active", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -211,6 +229,10 @@
     "/customCurrencies/{currencyId}": {
       "schema": { "$ref": "#/entities/CustomCurrency" },
       "description": "Admin-managed custom exchange currencies and trading pairs"
+    },
+    "/news/{newsId}": {
+      "schema": { "$ref": "#/entities/NewsItem" },
+      "description": "Admin-managed news carousel announcements displayed on the home screen"
     }
   }
 }

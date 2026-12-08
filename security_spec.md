@@ -7,6 +7,7 @@
 4. **Master Gate on Support Chat**: Messages under `/supportThreads/{threadId}/messages/{messageId}` check the parent `/supportThreads/{threadId}` document via `get()`. Non-admins can only read/write threads where `userId == request.auth.uid` and may only create messages with `sender: "user"`.
 5. **Verified Admin Bootstrap**: Admin privileges require either `/admins/{request.auth.uid}` existence OR `request.auth.token.email == "andreykarelinstroy@gmail.com" && request.auth.token.email_verified == true`.
 6. **Temporal & ID Integrity**: All document IDs are validated against `^[a-zA-Z0-9_\-]+$` (max 128 chars), and all `createdAt` / `updatedAt` timestamps must match `request.time`.
+7. **Public News Carousel Integrity**: Documents in `/news/{newsId}` contain strictly non-PII public announcement fields, are readable publicly for home-screen display, and can only be created, updated, or deleted by verified Admins with strict schema, string-length, `createdAt` immutability, and `request.time` enforcement.
 
 ## 2. Adversarial "Dirty Dozen" Payloads (Expected: PERMISSION_DENIED)
 1. **Unauthenticated read of `/users/uid1`**: Missing `request.auth`.
@@ -21,3 +22,4 @@
 10. **Operator impersonation in support chat**: User creating a support message with `sender: "operator"`.
 11. **ID poisoning**: Creating `/deposits/../../evil_1500_char_id` with oversized or invalid characters.
 12. **Client timestamp forgery**: Creating `/orders/ord1` with backdated `createdAt` instead of `request.time`.
+13. **Unauthorized news injection**: Non-admin user trying to create, edit, or delete `/news/{newsId}`.
