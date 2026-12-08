@@ -152,6 +152,25 @@ export const CurrencyIcon: React.FC<CurrencyIconProps> = ({ currency, size = 'md
     }
   };
 
+  const isEcr = currency.id === 'ecr' || currency.symbol.toUpperCase() === 'ECR';
+
+  if (isEcr) {
+    return (
+      <div
+        className={`${dims} rounded-full flex items-center justify-center bg-white shrink-0 border border-white/25 shadow-inner overflow-hidden ${
+          size === 'sm' ? 'p-[3px]' : size === 'lg' ? 'p-[5px]' : 'p-[4px]'
+        }`}
+      >
+        <img
+          src="/assets/aistudio/image_41194a74.png"
+          alt="ECR"
+          className="w-full h-full object-contain"
+          draggable={false}
+        />
+      </div>
+    );
+  }
+
   return (
     <div
       className={`${dims} rounded-full flex items-center justify-center text-white shrink-0 border border-white/15 shadow-inner relative overflow-hidden`}

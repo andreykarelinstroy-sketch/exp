@@ -133,7 +133,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [coinFee, setCoinFee] = useState('0.5');
   const [coinMinAmount, setCoinMinAmount] = useState('10');
   const [coinMaxAmount, setCoinMaxAmount] = useState('100000');
-  const [coinIconBg, setCoinIconBg] = useState('#C8A45D');
+  const [coinIconBg, setCoinIconBg] = useState('#EA0037');
   const [coinPopular, setCoinPopular] = useState(true);
   const [isSavingCoin, setIsSavingCoin] = useState(false);
 
@@ -1319,7 +1319,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                           setCoinFee('0.5');
                           setCoinMinAmount('10');
                           setCoinMaxAmount('100000');
-                          setCoinIconBg('#C8A45D');
+                          setCoinIconBg('#EA0037');
                           setCoinPopular(true);
                         }}
                         className="px-2.5 py-1 text-[11px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] text-[#E2C98F] rounded-lg transition-colors"
