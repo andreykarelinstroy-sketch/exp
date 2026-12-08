@@ -16,6 +16,7 @@ import {
 import { ExchangeOrder, Currency } from '../types/crypto';
 import { advanceOrderStep } from '../services/orderStorage';
 import { formatCryptoAmount } from '../utils/validators';
+import { hapticFeedback } from '../services/telegramWebApp';
 
 interface OrderProcessingViewProps {
   order: ExchangeOrder;
@@ -87,6 +88,7 @@ export const OrderProcessingView: React.FC<OrderProcessingViewProps> = ({
 
   const copyToClipboard = (text: string, label: string) => {
     navigator.clipboard.writeText(text);
+    hapticFeedback('light');
     setCopiedItem(label);
     setTimeout(() => setCopiedItem(null), 2000);
   };
@@ -412,18 +414,18 @@ export const OrderProcessingView: React.FC<OrderProcessingViewProps> = ({
             </div>
           </div>
 
-          <div className="p-3.5 bg-slate-900/90 border border-slate-800 rounded-xl space-y-2 text-xs">
-            <div className="flex items-center justify-between">
+          <div className="p-3.5 bg-slate-900/90 border border-slate-800 rounded-xl space-y-2.5 text-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
               <span className="text-slate-400">Хэш исходящей транзакции (Payout TXID):</span>
-              <span className="font-mono text-emerald-400 truncate max-w-[200px] sm:max-w-xs">
+              <span className="font-mono text-emerald-400 break-all sm:truncate sm:max-w-xs">
                 {order.payoutTxHash || '0x7b4a2f8190c7d6e4a2...'}
               </span>
             </div>
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
               <span className="text-slate-400">Получатель:</span>
-              <span className="font-mono text-slate-200">{order.recipientAddress}</span>
+              <span className="font-mono text-slate-200 break-all sm:truncate sm:max-w-xs">{order.recipientAddress}</span>
             </div>
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-slate-400">Финальная сумма выплаты:</span>
               <span className="font-mono font-bold text-emerald-400">
                 {formatCryptoAmount(order.toAmount)} {toCurr?.symbol}

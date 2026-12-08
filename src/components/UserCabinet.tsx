@@ -338,12 +338,12 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
   };
 
   return (
-    <div className="w-full max-w-5xl mx-auto space-y-6">
+    <div className="w-full max-w-5xl mx-auto space-y-5 sm:space-y-6">
       {/* User Header Profile Card */}
-      <div className="surface-luxury rounded-2xl p-6">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 pb-6 border-b border-white/[0.07]">
-          <div className="flex items-center gap-4">
-            <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-emerald-600 to-[#E2C98F] flex items-center justify-center font-display font-semibold text-xl text-[#04120C] shadow-lg shadow-emerald-500/15">
+      <div className="surface-luxury rounded-2xl p-4 sm:p-6">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 sm:gap-6 pb-5 sm:pb-6 border-b border-white/[0.07]">
+          <div className="flex items-center gap-3.5 sm:gap-4">
+            <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-gradient-to-tr from-emerald-600 to-[#E2C98F] flex items-center justify-center font-display font-semibold text-lg sm:text-xl text-[#04120C] shadow-lg shadow-emerald-500/15 shrink-0">
               {(user.login || user.name).slice(0, 1).toUpperCase()}
             </div>
             <div>
@@ -492,10 +492,10 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
       )}
 
       {/* Navigation Tabs */}
-      <div className="flex items-center gap-1.5 p-1 bg-slate-900 border border-slate-800 rounded-xl overflow-x-auto">
+      <div className="flex items-center gap-1.5 p-1 bg-slate-900 border border-slate-800 rounded-xl overflow-x-auto no-scrollbar">
         <button
           onClick={() => setActiveTab('overview')}
-          className={`px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+          className={`min-h-[40px] px-3.5 sm:px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
             activeTab === 'overview'
               ? 'bg-slate-800 text-emerald-400 border border-slate-700/60 shadow-sm'
               : 'text-slate-400 hover:text-white'
@@ -609,7 +609,7 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
 
       {/* TAB 2: DEPOSIT (ПОПОЛНЕНИЕ) */}
       {activeTab === 'deposit' && (
-        <div className="surface-luxury rounded-2xl p-6 space-y-6">
+        <div className="surface-luxury rounded-2xl p-4 sm:p-6 space-y-5 sm:space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <h3 className="font-display text-lg font-semibold text-white tracking-tight">
@@ -680,7 +680,7 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
                     const curr = currencies.find((c) => c.id === id);
                     if (curr) setDepNetworkId(curr.networks[0].id);
                   }}
-                  className="w-full py-2.5 px-3 bg-[#07090D] border border-white/[0.09] rounded-xl text-sm text-white focus:outline-none focus:border-emerald-500"
+                  className="w-full py-2.5 px-3 bg-[#07090D] border border-white/[0.09] rounded-xl text-base sm:text-sm text-white focus:outline-none focus:border-emerald-500"
                 >
                   {currencies.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -695,7 +695,7 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
                 <select
                   value={depNetworkId}
                   onChange={(e) => setDepNetworkId(e.target.value)}
-                  className="w-full py-2.5 px-3 bg-[#07090D] border border-white/[0.09] rounded-xl text-sm text-white focus:outline-none focus:border-emerald-500"
+                  className="w-full py-2.5 px-3 bg-[#07090D] border border-white/[0.09] rounded-xl text-base sm:text-sm text-white focus:outline-none focus:border-emerald-500"
                 >
                   {selectedDepCurrency.networks.map((n) => (
                     <option key={n.id} value={n.id}>
@@ -712,12 +712,13 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
               </label>
               <input
                 type="number"
+                inputMode="decimal"
                 step="any"
                 min="0"
                 value={depAmount}
                 onChange={(e) => setDepAmount(e.target.value)}
                 placeholder="500"
-                className="w-full py-2.5 px-3.5 bg-[#07090D] border border-white/[0.09] rounded-xl text-sm text-white font-mono focus:outline-none focus:border-emerald-500"
+                className="w-full py-2.5 px-3.5 bg-[#07090D] border border-white/[0.09] rounded-xl text-base sm:text-sm text-white font-mono focus:outline-none focus:border-emerald-500"
                 required
               />
             </div>
@@ -861,19 +862,19 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
                         </div>
                       </div>
 
-                      <div className="flex gap-2">
+                      <div className="flex flex-col sm:flex-row gap-2">
                         <input
                           type="text"
                           value={inputTxHash}
                           onChange={(e) => setInputTxHash(e.target.value)}
                           placeholder="Вставьте хэш транзакции (TXID / Hash)..."
-                          className="flex-1 px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                          className="flex-1 px-3 py-2.5 bg-slate-900 border border-slate-700 rounded-lg text-base sm:text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                         />
                         <button
                           type="button"
                           onClick={handleVerifyRealTx}
                           disabled={!inputTxHash.trim() || isVerifyingTx}
-                          className="px-3.5 py-2 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold rounded-lg text-xs transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                          className="min-h-[42px] px-3.5 py-2 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold rounded-lg text-xs transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
                         >
                           <RefreshCw className={`w-3.5 h-3.5 ${isVerifyingTx ? 'animate-spin' : ''}`} />
                           <span>{isVerifyingTx ? 'Проверка...' : 'Проверить в сети'}</span>
@@ -961,9 +962,9 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
 
       {/* TAB 3: WITHDRAW (ВЫВОД СРЕДСТВ) */}
       {activeTab === 'withdraw' && (
-        <div className="bg-[#0D1118] border border-slate-800 rounded-2xl p-6 shadow-xl space-y-6">
+        <div className="bg-[#0D1118] border border-slate-800 rounded-2xl p-4 sm:p-6 shadow-xl space-y-5 sm:space-y-6">
           <div>
-            <h3 className="text-lg font-bold text-white tracking-tight">Вывод средств с баланса</h3>
+            <h3 className="text-base sm:text-lg font-bold text-white tracking-tight">Вывод средств с баланса</h3>
             <p className="text-xs text-slate-400">
               Выводите средства на внешние кошельки или банковские карты РФ. Заявки обрабатываются автоматически или проходят проверку согласно регламенту.
             </p>
@@ -998,7 +999,7 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
                     const curr = currencies.find((c) => c.id === id);
                     if (curr) setWthNetworkId(curr.networks[0].id);
                   }}
-                  className="w-full py-2.5 px-3 bg-slate-900 border border-slate-700/80 rounded-xl text-sm text-white focus:outline-none focus:border-emerald-500"
+                  className="w-full py-2.5 px-3 bg-slate-900 border border-slate-700/80 rounded-xl text-base sm:text-sm text-white focus:outline-none focus:border-emerald-500"
                 >
                   {currencies.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -1013,7 +1014,7 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
                 <select
                   value={wthNetworkId}
                   onChange={(e) => setWthNetworkId(e.target.value)}
-                  className="w-full py-2.5 px-3 bg-slate-900 border border-slate-700/80 rounded-xl text-sm text-white focus:outline-none focus:border-emerald-500"
+                  className="w-full py-2.5 px-3 bg-slate-900 border border-slate-700/80 rounded-xl text-base sm:text-sm text-white focus:outline-none focus:border-emerald-500"
                 >
                   {selectedWthCurrency.networks.map((n) => (
                     <option key={n.id} value={n.id}>
@@ -1035,7 +1036,7 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
               <button
                 type="button"
                 onClick={() => setWthAmount((user.balances[selectedWthCurrency.id] || 0).toString())}
-                className="text-emerald-400 hover:text-emerald-300 font-medium"
+                className="text-emerald-400 hover:text-emerald-300 font-medium py-1"
               >
                 Вывести все (MAX)
               </button>
@@ -1045,12 +1046,13 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
               <label className="block text-xs font-medium text-slate-300 mb-1.5">Сумма к выводу:</label>
               <input
                 type="number"
+                inputMode="decimal"
                 step="any"
                 min="0"
                 value={wthAmount}
                 onChange={(e) => setWthAmount(e.target.value)}
                 placeholder="100.00"
-                className="w-full py-2.5 px-3.5 bg-slate-900 border border-slate-700/80 rounded-xl text-sm text-white font-mono focus:outline-none focus:border-emerald-500"
+                className="w-full py-2.5 px-3.5 bg-slate-900 border border-slate-700/80 rounded-xl text-base sm:text-sm text-white font-mono focus:outline-none focus:border-emerald-500"
                 required
               />
             </div>
@@ -1066,7 +1068,7 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
                 value={wthTargetAddress}
                 onChange={(e) => setWthTargetAddress(e.target.value)}
                 placeholder={selectedWthNetwork.addressHint}
-                className="w-full py-2.5 px-3.5 bg-slate-900 border border-slate-700/80 rounded-xl text-sm text-white font-mono focus:outline-none focus:border-emerald-500"
+                className="w-full py-2.5 px-3.5 bg-slate-900 border border-slate-700/80 rounded-xl text-base sm:text-sm text-white font-mono focus:outline-none focus:border-emerald-500"
                 required
               />
             </div>
@@ -1081,7 +1083,7 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
                   value={wthMemo}
                   onChange={(e) => setWthMemo(e.target.value)}
                   placeholder="Опционально"
-                  className="w-full py-2.5 px-3.5 bg-slate-900 border border-slate-700/80 rounded-xl text-sm text-white font-mono focus:outline-none focus:border-emerald-500"
+                  className="w-full py-2.5 px-3.5 bg-slate-900 border border-slate-700/80 rounded-xl text-base sm:text-sm text-white font-mono focus:outline-none focus:border-emerald-500"
                 />
               </div>
             )}
@@ -1279,18 +1281,27 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
 
       {/* Dispute Replacement Address Modal */}
       {isDisputeModalOpen && disputeTargetWithdrawal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="w-full max-w-lg bg-[#0D1118] border border-amber-600/70 rounded-2xl p-6 shadow-2xl space-y-4">
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/85 backdrop-blur-sm animate-in fade-in duration-200"
+          onClick={() => setIsDisputeModalOpen(false)}
+        >
+          <div
+            className="w-full sm:max-w-lg bg-[#0D1118] border border-amber-600/70 rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl space-y-4 max-h-[90dvh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="sm:hidden w-10 h-1 bg-white/20 rounded-full mx-auto -mt-1 mb-1" />
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <div className="flex items-center gap-2 text-amber-400">
                 <AlertTriangle className="w-5 h-5 shrink-0" />
-                <h3 className="text-base font-bold text-white">
-                  Предоставить адрес для разрешения спора ({disputeTargetWithdrawal.id})
+                <h3 className="text-sm sm:text-base font-bold text-white">
+                  Предоставить адрес для спора ({disputeTargetWithdrawal.id})
                 </h3>
               </div>
               <button
+                type="button"
                 onClick={() => setIsDisputeModalOpen(false)}
-                className="text-slate-400 hover:text-white"
+                className="p-2 text-slate-400 hover:text-white rounded-lg"
+                aria-label="Закрыть окно"
               >
                 ✕
               </button>
@@ -1303,9 +1314,9 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
                   {disputeTargetWithdrawal.receiveAmount} {disputeTargetWithdrawal.currencyId.toUpperCase()}
                 </span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">Исходный адрес:</span>
-                <span className="font-mono text-slate-400 truncate max-w-[220px]">
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400 shrink-0">Исходный адрес:</span>
+                <span className="font-mono text-slate-400 truncate max-w-[200px]">
                   {disputeTargetWithdrawal.targetAddress}
                 </span>
               </div>
@@ -1338,9 +1349,8 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
                     value={replacementAddr}
                     onChange={(e) => setReplacementAddr(e.target.value)}
                     placeholder="Вставьте чистый проверенный адрес..."
-                    className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs font-mono text-emerald-300 focus:outline-none focus:border-emerald-500"
+                    className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-base sm:text-xs font-mono text-emerald-300 focus:outline-none focus:border-emerald-500"
                     required
-                    autoFocus
                   />
                   <span className="text-[11px] text-slate-400 mt-1 block">
                     Убедитесь, что кошелек поддерживает сеть {disputeTargetWithdrawal.networkId}
@@ -1356,7 +1366,7 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
                     value={replacementMemo}
                     onChange={(e) => setReplacementMemo(e.target.value)}
                     placeholder="Необязательно"
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+                    className="w-full px-3 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-base sm:text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
                   />
                 </div>
 
@@ -1369,7 +1379,7 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
                     onChange={(e) => setReplacementComment(e.target.value)}
                     rows={2}
                     placeholder="Например: Предоставил адрес с биржи OKX / подтверждение владения картой"
-                    className="w-full p-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:border-emerald-500"
+                    className="w-full p-2.5 bg-slate-950 border border-slate-700 rounded-xl text-base sm:text-xs text-white focus:outline-none focus:border-emerald-500"
                   />
                 </div>
 

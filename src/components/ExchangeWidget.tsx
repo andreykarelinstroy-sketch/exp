@@ -15,6 +15,7 @@ import { CurrencyModal } from './CurrencyModal';
 import { CurrencyIcon } from './CurrencyIcon';
 import { ExchangeSettings } from '../services/orderStorage';
 import { UserProfile } from '../types/user';
+import { hapticFeedback } from '../services/telegramWebApp';
 
 interface ExchangeWidgetProps {
   currencies: Currency[];
@@ -120,6 +121,7 @@ export const ExchangeWidget: React.FC<ExchangeWidgetProps> = ({
   }, [recipientAddress, toNetwork, recipientMemo]);
 
   const handleSwapCurrencies = () => {
+    hapticFeedback('light');
     const prevFromId = fromCurrency.id;
     const prevFromNetId = fromNetwork.id;
     setFromCurrencyId(toCurrency.id);
@@ -181,6 +183,7 @@ export const ExchangeWidget: React.FC<ExchangeWidgetProps> = ({
       updatedAt: Date.now(),
     };
 
+    hapticFeedback('success');
     onOrderCreated(newOrder);
   };
 
@@ -189,12 +192,12 @@ export const ExchangeWidget: React.FC<ExchangeWidgetProps> = ({
       {/* Main Terminal Surface */}
       <div className="surface-luxury rounded-2xl overflow-hidden">
         {/* Top Mode Bar */}
-        <div className="px-5 py-3.5 border-b border-white/[0.07] bg-[#0A0E14] flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-1 p-1 bg-[#06080C] border border-white/[0.07] rounded-lg">
+        <div className="px-3.5 sm:px-5 py-3 border-b border-white/[0.07] bg-[#0A0E14] flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-1 p-1 bg-[#06080C] border border-white/[0.07] rounded-lg overflow-x-auto no-scrollbar max-w-full">
             <button
               type="button"
               onClick={() => setRateMode('float')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-md text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                 rateMode === 'float'
                   ? 'bg-white/[0.08] text-white'
                   : 'text-slate-400 hover:text-slate-200'
@@ -206,28 +209,28 @@ export const ExchangeWidget: React.FC<ExchangeWidgetProps> = ({
             <button
               type="button"
               onClick={() => setRateMode('fixed')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-md text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                 rateMode === 'fixed'
                   ? 'bg-white/[0.08] text-white'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
               <Lock className={`w-3.5 h-3.5 ${rateMode === 'fixed' ? 'text-emerald-400' : 'text-slate-500'}`} />
-              <span>Фиксированный · 20 мин</span>
+              <span>Фикс · 20 мин</span>
             </button>
           </div>
 
-          <div className="flex items-center gap-1.5 text-xs text-slate-400 font-mono tabular-nums">
+          <div className="flex items-center gap-1.5 text-[11px] sm:text-xs text-slate-400 font-mono tabular-nums">
             <Clock className="w-3.5 h-3.5 text-slate-500" />
             <span>~{fromNetwork.estimatedMinutes + toNetwork.estimatedMinutes} мин</span>
           </div>
         </div>
 
-        <form onSubmit={handleCreateOrder} className="p-5 sm:p-6 space-y-4">
+        <form onSubmit={handleCreateOrder} className="p-4 sm:p-6 space-y-4">
           {/* Send & Receive Recessed Wells */}
           <div className="space-y-1.5">
             {/* Send Well */}
-            <div className="p-4 bg-[#07090D] border border-white/[0.08] focus-within:border-emerald-500/60 rounded-xl transition-colors space-y-2.5">
+            <div className="p-3.5 sm:p-4 bg-[#07090D] border border-white/[0.08] focus-within:border-emerald-500/60 rounded-xl transition-colors space-y-2.5">
               <div className="flex items-center justify-between text-xs text-slate-400">
                 <span>Вы отправляете</span>
                 <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
@@ -260,6 +263,7 @@ export const ExchangeWidget: React.FC<ExchangeWidgetProps> = ({
               <div className="flex items-center justify-between gap-3">
                 <input
                   type="number"
+                  inputMode="decimal"
                   step="any"
                   min="0"
                   value={sendAmount}
@@ -271,7 +275,7 @@ export const ExchangeWidget: React.FC<ExchangeWidgetProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsPickingFrom(true)}
-                  className="flex items-center gap-2.5 px-3 py-2 bg-[#131924] hover:bg-[#1B2332] border border-white/[0.12] rounded-xl transition-colors whitespace-nowrap shrink-0"
+                  className="flex items-center gap-2 sm:gap-2.5 min-h-[44px] px-3 py-2 bg-[#131924] hover:bg-[#1B2332] border border-white/[0.12] rounded-xl transition-colors whitespace-nowrap shrink-0"
                 >
                   <CurrencyIcon currency={fromCurrency} size="sm" />
                   <div className="text-left">
@@ -283,12 +287,12 @@ export const ExchangeWidget: React.FC<ExchangeWidgetProps> = ({
               </div>
 
               {fromCurrency.networks.length > 1 && (
-                <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between">
+                <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between gap-2">
                   <span className="text-[11px] text-slate-400">Сеть отправки</span>
                   <select
                     value={fromNetwork.id}
                     onChange={(e) => setFromNetworkId(e.target.value)}
-                    className="bg-[#0D1118] text-xs text-slate-200 border border-white/[0.1] rounded-lg px-2.5 py-1 focus:outline-none focus:border-emerald-500"
+                    className="bg-[#0D1118] text-base sm:text-xs text-slate-200 border border-white/[0.1] rounded-lg px-2.5 py-1.5 sm:py-1 focus:outline-none focus:border-emerald-500 max-w-[65%]"
                   >
                     {fromCurrency.networks.map((n) => (
                       <option key={n.id} value={n.id}>
@@ -305,7 +309,7 @@ export const ExchangeWidget: React.FC<ExchangeWidgetProps> = ({
               <button
                 type="button"
                 onClick={handleSwapCurrencies}
-                className="w-9 h-9 bg-[#131924] hover:bg-[#1B2433] text-slate-300 hover:text-emerald-400 border border-white/[0.14] hover:border-emerald-500/50 rounded-full flex items-center justify-center transition-all shadow-lg group focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                className="w-10 h-10 bg-[#131924] hover:bg-[#1B2433] text-slate-300 hover:text-emerald-400 border border-white/[0.14] hover:border-emerald-500/50 rounded-full flex items-center justify-center transition-all shadow-lg group focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
                 title="Поменять направления"
               >
                 <ArrowDownUp className="w-4 h-4 transform group-hover:rotate-180 transition-transform duration-300" />
@@ -313,7 +317,7 @@ export const ExchangeWidget: React.FC<ExchangeWidgetProps> = ({
             </div>
 
             {/* Receive Well */}
-            <div className="p-4 bg-[#07090D] border border-white/[0.08] rounded-xl space-y-2.5">
+            <div className="p-3.5 sm:p-4 bg-[#07090D] border border-white/[0.08] rounded-xl space-y-2.5">
               <div className="flex items-center justify-between text-xs text-slate-400">
                 <span>Вы получаете (расчёт)</span>
                 <span className="text-slate-400 font-mono text-[11px] tabular-nums">
@@ -333,7 +337,7 @@ export const ExchangeWidget: React.FC<ExchangeWidgetProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsPickingTo(true)}
-                  className="flex items-center gap-2.5 px-3 py-2 bg-[#131924] hover:bg-[#1B2332] border border-white/[0.12] rounded-xl transition-colors whitespace-nowrap shrink-0"
+                  className="flex items-center gap-2 sm:gap-2.5 min-h-[44px] px-3 py-2 bg-[#131924] hover:bg-[#1B2332] border border-white/[0.12] rounded-xl transition-colors whitespace-nowrap shrink-0"
                 >
                   <CurrencyIcon currency={toCurrency} size="sm" />
                   <div className="text-left">
@@ -345,12 +349,12 @@ export const ExchangeWidget: React.FC<ExchangeWidgetProps> = ({
               </div>
 
               {toCurrency.networks.length > 1 && (
-                <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between">
+                <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between gap-2">
                   <span className="text-[11px] text-slate-400">Сеть получения</span>
                   <select
                     value={toNetwork.id}
                     onChange={(e) => setToNetworkId(e.target.value)}
-                    className="bg-[#0D1118] text-xs text-slate-200 border border-white/[0.1] rounded-lg px-2.5 py-1 focus:outline-none focus:border-emerald-500"
+                    className="bg-[#0D1118] text-base sm:text-xs text-slate-200 border border-white/[0.1] rounded-lg px-2.5 py-1.5 sm:py-1 focus:outline-none focus:border-emerald-500 max-w-[65%]"
                   >
                     {toCurrency.networks.map((n) => (
                       <option key={n.id} value={n.id}>
@@ -386,7 +390,7 @@ export const ExchangeWidget: React.FC<ExchangeWidgetProps> = ({
                 value={recipientAddress}
                 onChange={(e) => setRecipientAddress(e.target.value)}
                 placeholder={toNetwork.addressHint}
-                className={`w-full px-3.5 py-2.5 bg-[#07090D] border rounded-xl text-sm text-white placeholder-slate-500 font-mono focus:outline-none transition-colors ${
+                className={`w-full px-3.5 py-2.5 bg-[#07090D] border rounded-xl text-base sm:text-sm text-white placeholder-slate-500 font-mono focus:outline-none transition-colors ${
                   addressError
                     ? 'border-red-500/80 focus:border-red-500'
                     : 'border-white/[0.09] focus:border-emerald-500'
@@ -411,7 +415,7 @@ export const ExchangeWidget: React.FC<ExchangeWidgetProps> = ({
                   value={recipientMemo}
                   onChange={(e) => setRecipientMemo(e.target.value)}
                   placeholder="Например: 10842918"
-                  className="w-full px-3.5 py-2.5 bg-[#07090D] border border-white/[0.09] rounded-xl text-sm text-white placeholder-slate-500 font-mono focus:outline-none focus:border-emerald-500"
+                  className="w-full px-3.5 py-2.5 bg-[#07090D] border border-white/[0.09] rounded-xl text-base sm:text-sm text-white placeholder-slate-500 font-mono focus:outline-none focus:border-emerald-500"
                 />
               </div>
             )}
@@ -425,7 +429,7 @@ export const ExchangeWidget: React.FC<ExchangeWidgetProps> = ({
                 value={contactEmail}
                 onChange={(e) => setContactEmail(e.target.value)}
                 placeholder={currentUser?.email || 'name@domain.com'}
-                className="w-full px-3.5 py-2.5 bg-[#07090D] border border-white/[0.09] rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                className="w-full px-3.5 py-2.5 bg-[#07090D] border border-white/[0.09] rounded-xl text-base sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
               />
             </div>
           </div>

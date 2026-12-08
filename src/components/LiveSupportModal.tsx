@@ -11,6 +11,7 @@ import {
   markThreadReadByUser,
 } from '../services/supportService';
 import { signInWithGoogleCabinet } from '../services/userService';
+import { hapticFeedback } from '../services/telegramWebApp';
 
 interface LiveSupportModalProps {
   isOpen: boolean;
@@ -134,6 +135,7 @@ export const LiveSupportModal: React.FC<LiveSupportModalProps> = ({
         sender: 'user',
         text,
       });
+      hapticFeedback('light');
       if (textToSend === undefined) {
         setInput('');
       }
@@ -160,15 +162,17 @@ export const LiveSupportModal: React.FC<LiveSupportModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg surface-luxury rounded-2xl overflow-hidden flex flex-col h-[600px] max-h-[90vh]"
+        className="w-full sm:max-w-lg surface-luxury rounded-t-3xl sm:rounded-2xl overflow-hidden flex flex-col h-[88dvh] sm:h-[600px] sm:max-h-[90vh]"
         onClick={(e) => e.stopPropagation()}
       >
+        <div className="sm:hidden w-10 h-1 bg-white/20 rounded-full mx-auto mt-2.5 shrink-0" />
+
         {/* Header */}
-        <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between bg-[#080B10]">
+        <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-white/[0.08] flex items-center justify-between bg-[#080B10]">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center text-emerald-400">
               <Headphones className="w-4 h-4" />
@@ -281,13 +285,13 @@ export const LiveSupportModal: React.FC<LiveSupportModalProps> = ({
             </div>
 
             {/* Quick prompt buttons */}
-            <div className="px-4 py-2 border-t border-white/[0.07] bg-[#080B10] overflow-x-auto flex gap-1.5">
+            <div className="px-3.5 sm:px-4 py-2 border-t border-white/[0.07] bg-[#080B10] overflow-x-auto no-scrollbar flex gap-1.5">
               {quickQuestions.map((q, idx) => (
                 <button
                   key={idx}
                   type="button"
                   onClick={() => void handleSend(q)}
-                  className="px-2.5 py-1 text-[11px] bg-white/[0.04] hover:bg-white/[0.09] text-slate-300 hover:text-white rounded-lg transition-colors whitespace-nowrap shrink-0 border border-white/[0.08]"
+                  className="px-3 py-1.5 sm:py-1 text-[11px] bg-white/[0.04] hover:bg-white/[0.09] text-slate-300 hover:text-white rounded-lg transition-colors whitespace-nowrap shrink-0 border border-white/[0.08]"
                 >
                   {q}
                 </button>
@@ -300,19 +304,20 @@ export const LiveSupportModal: React.FC<LiveSupportModalProps> = ({
                 e.preventDefault();
                 void handleSend();
               }}
-              className="p-3 border-t border-white/[0.08] bg-[#090C12] flex items-center gap-2"
+              className="p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-white/[0.08] bg-[#090C12] flex items-center gap-2"
             >
               <input
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 placeholder="Напишите сообщение оператору..."
-                className="flex-1 px-3.5 py-2.5 bg-[#05070A] border border-white/[0.09] rounded-xl text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                className="flex-1 px-3.5 py-2.5 bg-[#05070A] border border-white/[0.09] rounded-xl text-base sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
               />
               <button
                 type="submit"
                 disabled={!input.trim() || isSending}
-                className="p-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-[#04120C] font-bold rounded-xl transition-colors shrink-0"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center p-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-[#04120C] font-bold rounded-xl transition-colors shrink-0"
+                aria-label="Отправить сообщение"
               >
                 <Send className="w-4 h-4" />
               </button>

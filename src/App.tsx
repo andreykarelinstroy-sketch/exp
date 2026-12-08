@@ -20,6 +20,7 @@ import {
   mergeCurrenciesWithCustom,
 } from './services/currencyService';
 import { Header } from './components/Header';
+import { MobileBottomNav } from './components/MobileBottomNav';
 import { AtmosphericBackdrop } from './components/AtmosphericBackdrop';
 import { ExchangeWidget } from './components/ExchangeWidget';
 import { OrderProcessingView } from './components/OrderProcessingView';
@@ -37,6 +38,12 @@ import { AdminPortal } from './components/AdminPortal';
 import { UserProfile } from './types/user';
 import { subscribeUserProfile } from './services/userService';
 import { auth, testConnection } from './firebase';
+import {
+  initTelegramWebApp,
+  syncTelegramBackButton,
+  hapticFeedback,
+  TelegramContextInfo,
+} from './services/telegramWebApp';
 import privateMetalCardImg from './assets/images/private_metal_card_1796639388845.jpg';
 import amlCrystalPrismImg from './assets/images/aml_crystal_prism_1796639389569.jpg';
 import vaultObsidianHardwareImg from './assets/images/vault_obsidian_hardware_1796636527433.jpg';
@@ -60,6 +67,13 @@ export default function App() {
   const [isOperatorOpen, setIsOperatorOpen] = useState(false);
   const [isAdminOpen, setIsAdminOpen] = useState(false);
   const [isSupportOpen, setIsSupportOpen] = useState(false);
+
+  // Telegram Mini App context
+  const [tgContext, setTgContext] = useState<TelegramContextInfo>({
+    isTelegram: false,
+    tgUser: null,
+    platform: 'web',
+  });
 
   // Quick swap pre-selections
   const [preselectedFrom, setPreselectedFrom] = useState('btc');
@@ -128,6 +142,51 @@ export default function App() {
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, []);
+
+  // Initialize Telegram Mini App SDK (if opened inside Telegram WebView)
+  useEffect(() => {
+    const info = initTelegramWebApp();
+    setTgContext(info);
+  }, []);
+
+  // Sync Telegram native BackButton with modals, active order, or secondary tabs
+  useEffect(() => {
+    if (!tgContext.isTelegram) return;
+
+    const shouldShowBack =
+      isSupportOpen ||
+      isLookupOpen ||
+      isAdminOpen ||
+      isOperatorOpen ||
+      Boolean(currentOrder) ||
+      activeTab !== 'exchange';
+
+    syncTelegramBackButton(shouldShowBack, () => {
+      hapticFeedback('light');
+      if (isSupportOpen) {
+        setIsSupportOpen(false);
+      } else if (isLookupOpen) {
+        setIsLookupOpen(false);
+      } else if (isAdminOpen) {
+        setIsAdminOpen(false);
+      } else if (isOperatorOpen) {
+        setIsOperatorOpen(false);
+      } else if (currentOrder) {
+        setCurrentOrder(null);
+      } else if (activeTab !== 'exchange') {
+        setActiveTab('exchange');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    });
+  }, [
+    tgContext.isTelegram,
+    isSupportOpen,
+    isLookupOpen,
+    isAdminOpen,
+    isOperatorOpen,
+    currentOrder,
+    activeTab,
+  ]);
 
   // Verify Firestore connection and sync master gateway wallets + custom coins on mount
   useEffect(() => {
@@ -207,17 +266,18 @@ export default function App() {
           setActiveTab(tab);
         }}
         onOpenLookup={() => setIsLookupOpen(true)}
+        onOpenSupport={() => setIsSupportOpen(true)}
         currentUser={currentUser}
         isPaused={settings.isExchangePaused}
       />
 
       {/* Live Market Quote Marquee Ticker */}
-      <div className="border-b border-white/[0.06] bg-[#080B10] py-2.5 overflow-hidden">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center gap-4 text-xs">
+      <div className="border-b border-white/[0.06] bg-[#080B10] py-2 sm:py-2.5 overflow-hidden">
+        <div className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 flex items-center gap-3 sm:gap-4 text-xs">
           {/* Pinned Ticker Label */}
-          <div className="flex items-center gap-1.5 text-[#E2C98F] font-medium shrink-0 pr-4 border-r border-white/[0.08]">
+          <div className="flex items-center gap-1.5 text-[#E2C98F] font-medium shrink-0 pr-3 sm:pr-4 border-r border-white/[0.08]">
             <TrendingUp className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Котировки</span>
+            <span className="hidden xs:inline sm:inline">Котировки</span>
           </div>
 
           {/* Seamless Scrolling Marquee */}
@@ -267,10 +327,10 @@ export default function App() {
       {/* Main Content Area */}
       <main className="relative flex-1 overflow-x-hidden bg-obsidian-canvas">
         <AtmosphericBackdrop />
-        <div className="relative z-10 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12">
+        <div className="relative z-10 max-w-7xl w-full mx-auto px-3.5 sm:px-6 lg:px-8 py-4 sm:py-12">
           {/* TAB: EXCHANGE */}
           {activeTab === 'exchange' && (
-            <div className="space-y-16">
+            <div className="space-y-9 sm:space-y-16">
               {currentOrder ? (
                 <OrderProcessingView
                   order={currentOrder}
@@ -280,16 +340,26 @@ export default function App() {
                 />
               ) : (
                 <>
+                  {/* Compact Mobile Hero Intro above Exchange Widget */}
+                  <div className="lg:hidden space-y-1.5 pt-0.5">
+                    <p className="text-[11px] font-medium text-[#E2C98F] tracking-wide">
+                      Частный некастодиальный деск · Выплаты 24/7
+                    </p>
+                    <h1 className="font-display text-lg sm:text-2xl font-semibold text-white tracking-tight leading-snug text-balance">
+                      Мгновенный обмен цифровых активов без скрытых комиссий
+                    </h1>
+                  </div>
+
                   {/* Institutional 12-Column Asymmetric Hero Split */}
-                  <section className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
-                    {/* Left Column: Value Prop, Quantitative Metrics & Popular Pairs */}
+                  <section className="grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-12 items-start">
+                    {/* Left Column: Value Prop, Quantitative Metrics & Popular Pairs (2nd on mobile, 1st on desktop) */}
                     <motion.div
                       initial={{ opacity: 0, y: 10 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-                      className="lg:col-span-6 space-y-8 lg:pt-4"
+                      className="order-2 lg:order-1 lg:col-span-6 space-y-6 sm:space-y-8 lg:pt-4"
                     >
-                      <div className="space-y-4">
+                      <div className="hidden lg:block space-y-4">
                         <p className="text-xs font-medium text-[#E2C98F] tracking-wide">
                           Частный некастодиальный деск · Выплаты 24/7
                         </p>
@@ -304,26 +374,26 @@ export default function App() {
                       </div>
 
                       {/* 3-Metric Hairline Strip */}
-                      <div className="grid grid-cols-3 border-y border-white/[0.08] py-5 divide-x divide-white/[0.08]">
-                        <div className="pr-4">
-                          <div className="font-mono text-xl sm:text-2xl font-bold text-white tabular-nums">
+                      <div className="grid grid-cols-3 border-y border-white/[0.08] py-4 sm:py-5 divide-x divide-white/[0.08]">
+                        <div className="pr-2 sm:pr-4">
+                          <div className="font-mono text-base sm:text-2xl font-bold text-white tabular-nums">
                             ${(currencies.reduce((sum, c) => sum + c.reserve * c.usdPrice, 0) / 1000000).toFixed(1)}M
                           </div>
-                          <div className="text-xs text-slate-400 mt-1">Резервов On-Chain</div>
+                          <div className="text-[11px] sm:text-xs text-slate-400 mt-1 leading-tight">Резервов On-Chain</div>
                         </div>
 
-                        <div className="px-4">
-                          <div className="font-mono text-xl sm:text-2xl font-bold text-emerald-400 tabular-nums">
+                        <div className="px-2.5 sm:px-4">
+                          <div className="font-mono text-base sm:text-2xl font-bold text-emerald-400 tabular-nums">
                             2–5 мин
                           </div>
-                          <div className="text-xs text-slate-400 mt-1">Средняя выплата</div>
+                          <div className="text-[11px] sm:text-xs text-slate-400 mt-1 leading-tight">Средняя выплата</div>
                         </div>
 
-                        <div className="pl-4">
-                          <div className="font-mono text-xl sm:text-2xl font-bold text-[#E2C98F] tabular-nums">
+                        <div className="pl-2.5 sm:pl-4">
+                          <div className="font-mono text-base sm:text-2xl font-bold text-[#E2C98F] tabular-nums">
                             {settings.serviceFeePercent}%
                           </div>
-                          <div className="text-xs text-slate-400 mt-1">Комиссия сервиса</div>
+                          <div className="text-[11px] sm:text-xs text-slate-400 mt-1 leading-tight">Комиссия сервиса</div>
                         </div>
                       </div>
 
@@ -407,12 +477,12 @@ export default function App() {
                       </div>
                     </motion.div>
 
-                    {/* Right Column: Dominant Focal Exchange Terminal */}
+                    {/* Right Column: Dominant Focal Exchange Terminal (1st on mobile, 2nd on desktop) */}
                     <motion.div
                       initial={{ opacity: 0, y: 12 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ duration: 0.3, delay: 0.05, ease: [0.16, 1, 0.3, 1] }}
-                      className="lg:col-span-6"
+                      className="order-1 lg:order-2 lg:col-span-6"
                     >
                       <ExchangeWidget
                         currencies={currencies}
@@ -607,6 +677,8 @@ export default function App() {
             ) : (
               <CabinetAuthGate
                 pendingGoogleUser={firebaseUser}
+                isTelegramWebApp={tgContext.isTelegram}
+                telegramUsername={tgContext.tgUser?.username}
                 onAuthenticated={(user) => setCurrentUser(user)}
                 onCancelPendingGoogle={() => {
                   setFirebaseUser(null);
@@ -656,15 +728,22 @@ export default function App() {
         </div>
       </main>
 
-      {/* Floating Support Button */}
+      {/* Desktop Floating Support Button (on mobile, Support is in Header bar) */}
       <button
         onClick={() => setIsSupportOpen(true)}
-        className="fixed bottom-5 right-5 z-40 px-4 py-3 bg-emerald-500 hover:bg-emerald-400 text-[#04120C] rounded-xl shadow-xl shadow-black/40 transition-colors flex items-center gap-2 font-bold text-xs"
+        className="hidden md:flex fixed bottom-5 right-5 z-40 px-4 py-3 bg-emerald-500 hover:bg-emerald-400 text-[#04120C] rounded-xl shadow-xl shadow-black/40 transition-colors items-center gap-2 font-bold text-xs"
         title="Онлайн-поддержка 24/7"
       >
         <Headphones className="w-4 h-4" />
-        <span className="hidden sm:inline">Поддержка 24/7</span>
+        <span>Поддержка 24/7</span>
       </button>
+
+      {/* Mobile Fixed Thumb-Zone Bottom Bar */}
+      <MobileBottomNav
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
+        currentUser={currentUser}
+      />
 
       {/* Footer */}
       <Footer

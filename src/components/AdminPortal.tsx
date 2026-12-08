@@ -156,6 +156,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
   // Support chat state
   const [selectedChatUserId, setSelectedChatUserId] = useState<string>('');
+  const [showMobileChatList, setShowMobileChatList] = useState<boolean>(false);
   const [chatReplyInput, setChatReplyInput] = useState('');
   const [isSendingReply, setIsSendingReply] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
@@ -642,15 +643,15 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-5 bg-black/85 backdrop-blur-md animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-5 bg-black/85 backdrop-blur-md animate-in fade-in duration-200"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-7xl surface-luxury rounded-2xl overflow-hidden flex flex-col h-[93vh]"
+        className="w-full max-w-7xl surface-luxury rounded-none sm:rounded-2xl overflow-hidden flex flex-col h-[100dvh] sm:h-[93vh] pt-safe"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Institutional Header */}
-        <div className="px-5 sm:px-6 py-4 border-b border-white/[0.08] flex items-center justify-between bg-[#080B10]">
+        <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-white/[0.08] flex items-center justify-between bg-[#080B10]">
           <div className="flex items-center gap-3.5">
             <div className="w-10 h-10 rounded-xl bg-[#111722] border border-[#E2C98F]/30 flex items-center justify-center text-[#E2C98F]">
               <Scale className="w-5 h-5" />
@@ -757,8 +758,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   value={adminPinInput}
                   onChange={(e) => setAdminPinInput(e.target.value)}
                   placeholder="Введите ключ доступа"
-                  className="w-full px-3.5 py-2.5 bg-[#06080C] border border-white/[0.1] rounded-xl text-sm text-white focus:outline-none focus:border-[#E2C98F] font-mono text-center"
-                  autoFocus
+                  className="w-full px-3.5 py-2.5 bg-[#06080C] border border-white/[0.1] rounded-xl text-base sm:text-sm text-white focus:outline-none focus:border-[#E2C98F] font-mono text-center"
                   required
                 />
                 {authError && (
@@ -776,35 +776,35 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         ) : (
           <>
             {/* 4-Column Quantitative KPI Strip */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 border-b border-white/[0.07] bg-[#07090D] divide-x divide-white/[0.07]">
-              <div className="px-5 py-3.5">
+            <div className="grid grid-cols-2 lg:grid-cols-4 border-b border-white/[0.07] bg-[#07090D] divide-x divide-y lg:divide-y-0 divide-white/[0.07]">
+              <div className="px-3.5 sm:px-5 py-2.5 sm:py-3.5">
                 <div className="text-[11px] text-slate-400">Клиентских кабинетов</div>
-                <div className="font-mono text-lg font-bold text-white tabular-nums mt-0.5">
+                <div className="font-mono text-base sm:text-lg font-bold text-white tabular-nums mt-0.5">
                   {users.length}
                 </div>
               </div>
-              <div className="px-5 py-3.5">
+              <div className="px-3.5 sm:px-5 py-2.5 sm:py-3.5">
                 <div className="text-[11px] text-slate-400">Активные заморозки / споры</div>
-                <div className="font-mono text-lg font-bold text-amber-400 tabular-nums mt-0.5">
+                <div className="font-mono text-base sm:text-lg font-bold text-amber-400 tabular-nums mt-0.5">
                   {users.filter((u) => u.withdrawalsFrozen || u.disputeOpen).length}
                 </div>
               </div>
-              <div className="px-5 py-3.5">
+              <div className="px-3.5 sm:px-5 py-2.5 sm:py-3.5">
                 <div className="text-[11px] text-slate-400">Заявок на вывод в работе</div>
-                <div className="font-mono text-lg font-bold text-emerald-400 tabular-nums mt-0.5">
+                <div className="font-mono text-base sm:text-lg font-bold text-emerald-400 tabular-nums mt-0.5">
                   {pendingOrFrozenWithdrawals.length}
                 </div>
               </div>
-              <div className="px-5 py-3.5">
+              <div className="px-3.5 sm:px-5 py-2.5 sm:py-3.5">
                 <div className="text-[11px] text-slate-400">Сообщений в поддержке</div>
-                <div className="font-mono text-lg font-bold text-[#E2C98F] tabular-nums mt-0.5">
+                <div className="font-mono text-base sm:text-lg font-bold text-[#E2C98F] tabular-nums mt-0.5">
                   {supportThreads.length} {totalUnreadChats > 0 ? `(${totalUnreadChats} новых)` : ''}
                 </div>
               </div>
             </div>
 
             {/* Segmented Tab Bar */}
-            <div className="px-5 sm:px-6 py-2.5 bg-[#090C12] border-b border-white/[0.07] flex items-center justify-between gap-4 overflow-x-auto">
+            <div className="px-3.5 sm:px-6 py-2 sm:py-2.5 bg-[#090C12] border-b border-white/[0.07] flex items-center justify-between gap-4 overflow-x-auto no-scrollbar shrink-0">
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
@@ -916,7 +916,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       value={clientSearch}
                       onChange={(e) => setClientSearch(e.target.value)}
                       placeholder="Поиск по UID, логину или имени..."
-                      className="w-full pl-9 pr-3 py-2 bg-[#07090D] border border-white/[0.09] rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                      className="w-full pl-9 pr-3 py-2 bg-[#07090D] border border-white/[0.09] rounded-xl text-base sm:text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                     />
                   </div>
                 </div>
@@ -1578,13 +1578,26 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
             {/* TAB 3: LIVE SUPPORT CHAT WITH CLIENTS */}
             {activeTab === 'chat' && (
-              <div className="flex-1 overflow-hidden grid grid-cols-1 lg:grid-cols-12">
-                {/* Left Thread List */}
-                <div className="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-white/[0.07] bg-[#080B10] overflow-y-auto max-h-64 lg:max-h-full">
-                  <div className="p-4 border-b border-white/[0.07]">
+              <div className="flex-1 overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-0">
+                {/* Left Thread List (always visible on desktop, toggleable on mobile when a thread is active) */}
+                <div
+                  className={`lg:col-span-4 border-b lg:border-b-0 lg:border-r border-white/[0.07] bg-[#080B10] overflow-y-auto ${
+                    !activeChatThread || showMobileChatList ? 'block flex-1 lg:flex-none' : 'hidden lg:block'
+                  }`}
+                >
+                  <div className="p-4 border-b border-white/[0.07] flex items-center justify-between">
                     <h4 className="font-display text-xs font-semibold text-white">
                       Диалоги с клиентами ({supportThreads.length})
                     </h4>
+                    {activeChatThread && (
+                      <button
+                        type="button"
+                        onClick={() => setShowMobileChatList(false)}
+                        className="lg:hidden text-xs text-emerald-400 font-medium"
+                      >
+                        Вернуться в чат
+                      </button>
+                    )}
                   </div>
 
                   {supportThreads.length === 0 ? (
@@ -1602,6 +1615,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                             type="button"
                             onClick={() => {
                               setSelectedChatUserId(t.userId);
+                              setShowMobileChatList(false);
                               void markThreadReadByAdmin(t.userId).catch(() => {});
                             }}
                             className={`w-full p-4 text-left transition-colors ${
@@ -1650,7 +1664,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                               <button
                                 key={u.id}
                                 type="button"
-                                onClick={() => void handleOpenClientChat(u)}
+                                onClick={() => {
+                                  setShowMobileChatList(false);
+                                  void handleOpenClientChat(u);
+                                }}
                                 className={`w-full px-4 py-3 text-left transition-colors flex items-center justify-between gap-2 ${
                                   isActive ? 'bg-white/[0.06]' : 'hover:bg-white/[0.03]'
                                 }`}
@@ -1674,20 +1691,31 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 </div>
 
                 {/* Right Active Chat Pane */}
-                <div className="lg:col-span-8 flex flex-col bg-[#06080C] overflow-hidden">
+                <div
+                  className={`lg:col-span-8 flex-col bg-[#06080C] overflow-hidden min-h-0 ${
+                    !activeChatThread || showMobileChatList ? 'hidden lg:flex' : 'flex flex-1'
+                  }`}
+                >
                   {activeChatThread ? (
                     <>
-                      <div className="px-5 py-3.5 border-b border-white/[0.07] bg-[#0A0D14] flex flex-wrap items-center justify-between gap-3">
-                        <div>
-                          <div className="flex items-center gap-2 text-xs">
-                            <span className="font-semibold text-white">
+                      <div className="px-4 sm:px-5 py-3 sm:py-3.5 border-b border-white/[0.07] bg-[#0A0D14] flex flex-wrap items-center justify-between gap-2.5">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <button
+                            type="button"
+                            onClick={() => setShowMobileChatList(true)}
+                            className="lg:hidden px-2.5 py-1.5 rounded-lg bg-white/[0.06] text-xs text-slate-200 shrink-0"
+                          >
+                            Диалоги ({supportThreads.length})
+                          </button>
+                          <div className="flex items-center gap-1.5 text-xs truncate">
+                            <span className="font-semibold text-white truncate">
                               {activeChatThread.userName}
                             </span>
-                            <span className="font-mono text-[#E2C98F]">
+                            <span className="font-mono text-[#E2C98F] shrink-0">
                               @{activeChatThread.userLogin}
                             </span>
-                            <span className="text-slate-600">·</span>
-                            <span className="font-mono text-slate-400">
+                            <span className="hidden sm:inline text-slate-600">·</span>
+                            <span className="hidden sm:inline font-mono text-slate-400">
                               {activeChatUser?.clientCode || activeChatThread.userId.slice(0, 10)}
                             </span>
                           </div>
@@ -1803,22 +1831,22 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       {/* Composer */}
                       <form
                         onSubmit={handleSendAdminReply}
-                        className="p-3.5 border-t border-white/[0.08] bg-[#090C12] flex items-center gap-2.5"
+                        className="p-3 sm:p-3.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-white/[0.08] bg-[#090C12] flex items-center gap-2"
                       >
                         <input
                           type="text"
                           value={chatReplyInput}
                           onChange={(e) => setChatReplyInput(e.target.value)}
                           placeholder="Ответить клиенту от имени оператора..."
-                          className="flex-1 px-3.5 py-2.5 bg-[#05070A] border border-white/[0.09] rounded-xl text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                          className="flex-1 px-3.5 py-2.5 bg-[#05070A] border border-white/[0.09] rounded-xl text-base sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                         />
                         <button
                           type="submit"
                           disabled={!chatReplyInput.trim() || isSendingReply}
-                          className="px-4 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-[#04120C] font-bold rounded-xl text-xs transition-colors flex items-center gap-1.5 shrink-0"
+                          className="min-h-[44px] px-3.5 sm:px-4 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-[#04120C] font-bold rounded-xl text-xs transition-colors flex items-center gap-1.5 shrink-0"
                         >
                           <Send className="w-3.5 h-3.5" />
-                          <span>{isSendingReply ? 'Отправка...' : 'Отправить'}</span>
+                          <span className="hidden sm:inline">{isSendingReply ? 'Отправка...' : 'Отправить'}</span>
                         </button>
                       </form>
                     </>

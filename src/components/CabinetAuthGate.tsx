@@ -26,12 +26,16 @@ interface CabinetAuthGateProps {
   onAuthenticated: (user: UserProfile) => void;
   pendingGoogleUser?: FirebaseUser | null;
   onCancelPendingGoogle?: () => void;
+  isTelegramWebApp?: boolean;
+  telegramUsername?: string;
 }
 
 export const CabinetAuthGate: React.FC<CabinetAuthGateProps> = ({
   onAuthenticated,
   pendingGoogleUser,
   onCancelPendingGoogle,
+  isTelegramWebApp = false,
+  telegramUsername,
 }) => {
   const [mode, setMode] = useState<'register' | 'login'>('register');
 
@@ -47,6 +51,9 @@ export const CabinetAuthGate: React.FC<CabinetAuthGateProps> = ({
         .split('@')[0]
         .replace(/[^a-zA-Z0-9._-]/g, '_')
         .slice(0, 32);
+    }
+    if (telegramUsername) {
+      return telegramUsername.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 32);
     }
     return '';
   });
@@ -166,20 +173,22 @@ export const CabinetAuthGate: React.FC<CabinetAuthGateProps> = ({
     <div className="w-full max-w-5xl mx-auto">
       <div className="surface-luxury rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch">
         {/* Left Brand & Security Column */}
-        <div className="lg:col-span-5 p-7 sm:p-9 bg-[#080B10] border-b lg:border-b-0 lg:border-r border-white/[0.07] flex flex-col justify-between space-y-8">
-          <div className="space-y-4">
+        <div className="lg:col-span-5 p-5 sm:p-9 bg-[#080B10] border-b lg:border-b-0 lg:border-r border-white/[0.07] flex flex-col justify-between space-y-5 sm:space-y-8">
+          <div className="space-y-3 sm:space-y-4">
             <p className="text-xs font-medium text-[#E2C98F] tracking-wide">
               Личный кабинет · Cloud Private Desk
             </p>
-            <h2 className="font-display text-xl sm:text-2xl font-semibold text-white tracking-tight leading-snug text-balance">
+            <h2 className="font-display text-lg sm:text-2xl font-semibold text-white tracking-tight leading-snug text-balance">
               Доступ к балансам, депозитам и истории сделок
             </h2>
             <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
-              Ваш аккаунт синхронизируется с облаком в реальном времени на любом устройстве и браузере — без подтверждения по коду из письма.
+              {isTelegramWebApp
+                ? 'Вы открыли приложение в Telegram. Рекомендуем регистрацию по логину и паролю — она работает мгновенно и синхронизируется с веб-версией.'
+                : 'Ваш аккаунт синхронизируется с облаком в реальном времени на любом устройстве и браузере — без подтверждения по коду из письма.'}
             </p>
           </div>
 
-          <div className="space-y-3 border-t border-white/[0.07] pt-6 text-xs text-slate-300">
+          <div className="hidden sm:block space-y-3 border-t border-white/[0.07] pt-6 text-xs text-slate-300">
             <div className="flex items-start gap-2.5">
               <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
               <span>Персональные адреса для пополнения выдаются оператором и сразу появляются в кабинете</span>
@@ -196,7 +205,7 @@ export const CabinetAuthGate: React.FC<CabinetAuthGateProps> = ({
         </div>
 
         {/* Right Form Column */}
-        <div className="lg:col-span-7 p-6 sm:p-9 flex flex-col justify-between space-y-6">
+        <div className="lg:col-span-7 p-5 sm:p-9 flex flex-col justify-between space-y-5 sm:space-y-6">
           {activePendingGoogle ? (
             <form onSubmit={handleCompleteGoogleRegistration} className="space-y-5">
               <div className="flex items-center justify-between pb-3 border-b border-white/[0.08]">
@@ -237,7 +246,7 @@ export const CabinetAuthGate: React.FC<CabinetAuthGateProps> = ({
                   value={regLogin}
                   onChange={(e) => setRegLogin(e.target.value)}
                   placeholder="Например: karelinstroy"
-                  className="w-full px-3.5 py-2.5 bg-[#07090D] border border-white/[0.09] rounded-xl text-sm text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500"
+                  className="w-full px-3.5 py-2.5 bg-[#07090D] border border-white/[0.09] rounded-xl text-base sm:text-sm text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500"
                   required
                 />
                 <span className="text-[11px] text-slate-500 mt-1 block">
@@ -370,7 +379,7 @@ export const CabinetAuthGate: React.FC<CabinetAuthGateProps> = ({
                       onChange={(e) => setRegLogin(e.target.value)}
                       placeholder="Например: karelinstroy"
                       autoComplete="username"
-                      className="w-full px-3.5 py-2.5 bg-[#07090D] border border-white/[0.09] rounded-xl text-sm text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500"
+                      className="w-full px-3.5 py-2.5 bg-[#07090D] border border-white/[0.09] rounded-xl text-base sm:text-sm text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500"
                       required
                     />
                     <span className="text-[11px] text-slate-500 mt-1 block">
@@ -390,13 +399,13 @@ export const CabinetAuthGate: React.FC<CabinetAuthGateProps> = ({
                           onChange={(e) => setRegPassword(e.target.value)}
                           placeholder="Минимум 6 символов"
                           autoComplete="new-password"
-                          className="w-full pl-3.5 pr-10 py-2.5 bg-[#07090D] border border-white/[0.09] rounded-xl text-sm text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500"
+                          className="w-full pl-3.5 pr-10 py-2.5 bg-[#07090D] border border-white/[0.09] rounded-xl text-base sm:text-sm text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500"
                           required
                         />
                         <button
                           type="button"
                           onClick={() => setShowRegPass(!showRegPass)}
-                          className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300"
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 p-1"
                           aria-label="Показать или скрыть пароль"
                         >
                           {showRegPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -415,7 +424,7 @@ export const CabinetAuthGate: React.FC<CabinetAuthGateProps> = ({
                           onChange={(e) => setRegConfirmPassword(e.target.value)}
                           placeholder="Повторите пароль"
                           autoComplete="new-password"
-                          className={`w-full pl-3.5 pr-10 py-2.5 bg-[#07090D] border rounded-xl text-sm text-white placeholder-slate-600 focus:outline-none ${
+                          className={`w-full pl-3.5 pr-10 py-2.5 bg-[#07090D] border rounded-xl text-base sm:text-sm text-white placeholder-slate-600 focus:outline-none ${
                             regConfirmPassword.length > 0 && !passwordsMatch
                               ? 'border-red-500/60 focus:border-red-500'
                               : passwordsMatch
@@ -487,7 +496,7 @@ export const CabinetAuthGate: React.FC<CabinetAuthGateProps> = ({
                       onChange={(e) => setLoginInput(e.target.value)}
                       placeholder="Введите ваш логин"
                       autoComplete="username"
-                      className="w-full px-3.5 py-2.5 bg-[#07090D] border border-white/[0.09] rounded-xl text-sm text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500"
+                      className="w-full px-3.5 py-2.5 bg-[#07090D] border border-white/[0.09] rounded-xl text-base sm:text-sm text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500"
                       required
                     />
                   </div>
@@ -503,13 +512,13 @@ export const CabinetAuthGate: React.FC<CabinetAuthGateProps> = ({
                         onChange={(e) => setLoginPassword(e.target.value)}
                         placeholder="Введите пароль"
                         autoComplete="current-password"
-                        className="w-full pl-3.5 pr-10 py-2.5 bg-[#07090D] border border-white/[0.09] rounded-xl text-sm text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500"
+                        className="w-full pl-3.5 pr-10 py-2.5 bg-[#07090D] border border-white/[0.09] rounded-xl text-base sm:text-sm text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500"
                         required
                       />
                       <button
                         type="button"
                         onClick={() => setShowLoginPass(!showLoginPass)}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 p-1"
                         aria-label="Показать или скрыть пароль"
                       >
                         {showLoginPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -520,7 +529,7 @@ export const CabinetAuthGate: React.FC<CabinetAuthGateProps> = ({
                   <button
                     type="submit"
                     disabled={isLoading}
-                    className="w-full py-3 px-6 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-[#04120C] font-bold rounded-xl text-xs sm:text-sm transition-colors flex items-center justify-center gap-2"
+                    className="w-full min-h-[46px] py-3 px-6 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-[#04120C] font-bold rounded-xl text-xs sm:text-sm transition-colors flex items-center justify-center gap-2"
                   >
                     {isLoading ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
@@ -541,13 +550,14 @@ export const CabinetAuthGate: React.FC<CabinetAuthGateProps> = ({
       {/* Terms Modal */}
       {isTermsOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-sm"
           onClick={() => setIsTermsOpen(false)}
         >
           <div
-            className="w-full max-w-lg surface-luxury rounded-2xl p-6 space-y-4"
+            className="w-full sm:max-w-lg surface-luxury rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
+            <div className="sm:hidden w-10 h-1 bg-white/20 rounded-full mx-auto -mt-1 mb-1" />
             <div className="flex items-center justify-between pb-3 border-b border-white/[0.08]">
               <div className="flex items-center gap-2">
                 <FileText className="w-4 h-4 text-[#E2C98F]" />

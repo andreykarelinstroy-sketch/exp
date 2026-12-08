@@ -66,7 +66,7 @@ export const AmlChecker: React.FC = () => {
       </div>
 
       {/* Input Box */}
-      <div className="bg-[#0D1118] border border-white/[0.08] rounded-2xl p-5 sm:p-6 shadow-2xl">
+      <div className="bg-[#0D1118] border border-white/[0.08] rounded-2xl p-4 sm:p-6 shadow-2xl">
         <form onSubmit={handleScan} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
             <div className="sm:col-span-3">
@@ -80,7 +80,7 @@ export const AmlChecker: React.FC = () => {
                   value={address}
                   onChange={(e) => setAddress(e.target.value)}
                   placeholder="Вставьте адрес (BTC, ETH, TRON, SOL, TON)..."
-                  className="w-full pl-10 pr-4 py-2.5 bg-[#07090D] border border-white/[0.09] rounded-xl text-sm text-white placeholder-slate-500 font-mono focus:outline-none focus:border-emerald-500"
+                  className="w-full pl-10 pr-4 py-2.5 bg-[#07090D] border border-white/[0.09] rounded-xl text-base sm:text-sm text-white placeholder-slate-500 font-mono focus:outline-none focus:border-emerald-500"
                   required
                 />
               </div>
@@ -93,7 +93,7 @@ export const AmlChecker: React.FC = () => {
               <select
                 value={network}
                 onChange={(e) => setNetwork(e.target.value)}
-                className="w-full py-2.5 px-3 bg-[#07090D] border border-white/[0.09] rounded-xl text-sm text-white focus:outline-none focus:border-emerald-500"
+                className="w-full py-2.5 px-3 bg-[#07090D] border border-white/[0.09] rounded-xl text-base sm:text-sm text-white focus:outline-none focus:border-emerald-500"
               >
                 <option value="TRON (TRC-20)">TRON (TRC-20)</option>
                 <option value="Bitcoin (BTC)">Bitcoin (BTC)</option>

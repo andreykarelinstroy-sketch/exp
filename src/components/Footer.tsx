@@ -8,7 +8,7 @@ interface FooterProps {
 
 export const Footer: React.FC<FooterProps> = ({ onSelectTab, onOpenSupport }) => {
   return (
-    <footer className="border-t border-white/[0.07] bg-[#05070A] text-slate-400 text-xs py-10 mt-20">
+    <footer className="border-t border-white/[0.07] bg-[#05070A] text-slate-400 text-xs pt-8 pb-24 md:py-10 mt-10 sm:mt-20">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
         <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6 pb-8 border-b border-white/[0.06]">
           <div>
