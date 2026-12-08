@@ -20,6 +20,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { UserProfile, DepositTransaction, WithdrawalTransaction } from '../types/user';
+import { CurrencyNetwork } from '../types/crypto';
 import { generateTxHash } from '../utils/validators';
 import { getMasterAddressForNetwork } from './blockchainService';
 import {
@@ -460,7 +461,8 @@ export function subscribeAllWithdrawalsForAdmin(
 
 export function resolveDepositAddressForUser(
   user: UserProfile,
-  networkId: string
+  networkId: string,
+  network?: CurrencyNetwork
 ): { address: string; memo?: string; isPersonal: boolean } {
   const personalAddr = user.customDepositWallets?.[networkId];
   const personalMemo = user.customDepositMemos?.[networkId];
@@ -473,9 +475,22 @@ export function resolveDepositAddressForUser(
     };
   }
 
+  const configuredTemplate = network?.depositAddressTemplate?.trim() || '';
   const codeSuffix = (user.clientCode || user.id).slice(-4);
+
+  if (network?.isCustomConfigured && configuredTemplate) {
+    return {
+      address: configuredTemplate,
+      memo: `ID-${codeSuffix}`,
+      isPersonal: false,
+    };
+  }
+
+  const resolvedAddress =
+    getMasterAddressForNetwork(networkId, configuredTemplate) || configuredTemplate;
+
   return {
-    address: getMasterAddressForNetwork(networkId),
+    address: resolvedAddress,
     memo: `ID-${codeSuffix}`,
     isPersonal: false,
   };

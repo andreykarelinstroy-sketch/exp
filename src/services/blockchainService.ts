@@ -139,21 +139,28 @@ export function getExplorerAddressUrl(address: string, networkId: string): strin
   return `https://etherscan.io/address/${clean}`;
 }
 
-export function getMasterAddressForNetwork(networkId: string): string {
+export function getMasterAddressForNetwork(
+  networkId: string,
+  fallbackAddress?: string
+): string {
   const wallets = getMasterWallets();
-  if (networkId.includes('trc') || networkId.includes('trx')) {
+  const id = networkId.toLowerCase();
+  if (id.includes('trc') || id.includes('trx')) {
     return wallets.trc20Address;
   }
-  if (networkId.includes('btc')) {
+  if (id === 'btc-native' || id.startsWith('btc-')) {
     return wallets.btcAddress;
   }
-  if (networkId.includes('ton')) {
+  if (id === 'ton-mainnet' || id.startsWith('ton-')) {
     return wallets.tonAddress;
   }
-  if (networkId.includes('sol')) {
+  if (id === 'sol-mainnet' || id.startsWith('sol-')) {
     return wallets.solAddress;
   }
-  return wallets.erc20Address;
+  if (id.includes('erc20') || id === 'eth-mainnet' || id === 'eth-arbitrum') {
+    return wallets.erc20Address;
+  }
+  return fallbackAddress?.trim() || '';
 }
 
 export async function verifyRealBlockchainTx(params: {

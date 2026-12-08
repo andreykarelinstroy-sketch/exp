@@ -17,6 +17,7 @@ export interface CurrencyNetwork {
   memoLabel?: string;
   addressRegex: RegExp;
   addressHint: string;
+  isCustomConfigured?: boolean;
 }
 
 export interface Currency {

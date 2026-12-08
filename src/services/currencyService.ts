@@ -153,8 +153,9 @@ export function customRecordToCurrency(
   record: CustomCurrencyRecord,
   existing?: Currency
 ): Currency {
+  const safeNetCode = record.networkCode.toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'mainnet';
   const customNetwork: CurrencyNetwork = {
-    id: existing?.networks[0]?.id || `${record.id}-${record.networkCode.toLowerCase()}`,
+    id: existing?.networks[0]?.id || `${record.id}-${safeNetCode}`,
     name: record.networkName,
     code: record.networkCode,
     protocol: record.networkName,
@@ -167,9 +168,8 @@ export function customRecordToCurrency(
     depositAddressTemplate: record.depositAddress,
     addressRegex: existing?.networks[0]?.addressRegex || /^[a-zA-Z0-9._+\-:\s]{6,120}$/,
     addressHint: record.addressHint || `Адрес кошелька ${record.name} (${record.symbol})`,
+    isCustomConfigured: true,
   };
-
-  const extraNetworks = existing ? existing.networks.slice(1) : [];
 
   return {
     id: record.id,
@@ -182,7 +182,7 @@ export function customRecordToCurrency(
     change24h: record.change24h,
     reserve: record.reserve,
     popular: record.popular,
-    networks: [customNetwork, ...extraNetworks],
+    networks: [customNetwork],
   };
 }
 

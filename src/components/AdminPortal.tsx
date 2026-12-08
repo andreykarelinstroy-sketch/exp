@@ -385,7 +385,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     if (!coinSymbol.trim() || !coinName.trim() || !coinDepositAddress.trim() || isSavingCoin) return;
     setIsSavingCoin(true);
     try {
+      const matchedExisting = currencies.find(
+        (c) => c.symbol.trim().toUpperCase() === coinSymbol.trim().toUpperCase()
+      );
       const saved = await saveCustomCurrency({
+        id: matchedExisting?.id,
         symbol: coinSymbol,
         name: coinName,
         type: coinType,
@@ -1530,6 +1534,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                               <div className="text-[11px] font-mono text-slate-400 mt-1">
                                 ${curr.usdPrice >= 1 ? curr.usdPrice.toFixed(2) : curr.usdPrice.toFixed(4)} · Сеть: {curr.networks[0]?.code} · Резерв: {Math.floor(curr.reserve).toLocaleString('ru-RU')}
                               </div>
+                              {curr.networks[0]?.depositAddressTemplate && (
+                                <div className="text-[10px] font-mono text-emerald-400/90 truncate mt-0.5">
+                                  Приём: {curr.networks[0].depositAddressTemplate}
+                                </div>
+                              )}
                             </div>
 
                             <div className="flex items-center gap-1.5 shrink-0">

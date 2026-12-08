@@ -16,6 +16,8 @@ import { CurrencyIcon } from './CurrencyIcon';
 import { ExchangeSettings } from '../services/orderStorage';
 import { UserProfile } from '../types/user';
 import { hapticFeedback } from '../services/telegramWebApp';
+import { resolveDepositAddressForUser } from '../services/userService';
+import { getMasterAddressForNetwork } from '../services/blockchainService';
 
 interface ExchangeWidgetProps {
   currencies: Currency[];
@@ -155,7 +157,12 @@ export const ExchangeWidget: React.FC<ExchangeWidgetProps> = ({
     }
 
     const orderId = generateOrderId();
-    const depositAddr = generateDepositAddress(fromNetwork, orderId);
+    const depositAddr = currentUser
+      ? resolveDepositAddressForUser(currentUser, fromNetwork.id, fromNetwork).address
+      : fromNetwork.isCustomConfigured
+      ? fromNetwork.depositAddressTemplate.trim()
+      : getMasterAddressForNetwork(fromNetwork.id, fromNetwork.depositAddressTemplate) ||
+        generateDepositAddress(fromNetwork, orderId);
 
     const newOrder: ExchangeOrder = {
       id: orderId,

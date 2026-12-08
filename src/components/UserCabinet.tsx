@@ -99,7 +99,11 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
   const selectedDepNetwork =
     selectedDepCurrency.networks.find((n) => n.id === depNetworkId) || selectedDepCurrency.networks[0];
 
-  const resolvedDepositInfo = resolveDepositAddressForUser(user, selectedDepNetwork.id);
+  const resolvedDepositInfo = resolveDepositAddressForUser(
+    user,
+    selectedDepNetwork.id,
+    selectedDepNetwork
+  );
 
   const selectedWthCurrency = currencies.find((c) => c.id === wthCurrencyId) || currencies[0];
   const selectedWthNetwork =
@@ -154,7 +158,11 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
 
     setIsCreatingDeposit(true);
     try {
-      const resolved = resolveDepositAddressForUser(user, selectedDepNetwork.id);
+      const resolved = resolveDepositAddressForUser(
+        user,
+        selectedDepNetwork.id,
+        selectedDepNetwork
+      );
       const dep = await createDeposit(
         user.id,
         selectedDepCurrency.id,
@@ -583,6 +591,7 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
                       onClick={() => {
                         setDepCurrencyId(curr.id);
                         setDepNetworkId(curr.networks[0].id);
+                        setActiveDeposit(null);
                         setActiveTab('deposit');
                       }}
                       className="flex-1 py-1.5 bg-emerald-600/10 hover:bg-emerald-600/20 text-emerald-400 rounded-lg text-xs font-medium transition-colors border border-emerald-500/20 text-center"
@@ -679,6 +688,7 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
                     setDepCurrencyId(id);
                     const curr = currencies.find((c) => c.id === id);
                     if (curr) setDepNetworkId(curr.networks[0].id);
+                    setActiveDeposit(null);
                   }}
                   className="w-full py-2.5 px-3 bg-[#07090D] border border-white/[0.09] rounded-xl text-base sm:text-sm text-white focus:outline-none focus:border-emerald-500"
                 >
@@ -694,7 +704,10 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
                 <label className="block text-xs font-medium text-slate-300 mb-1.5">Сеть депозита:</label>
                 <select
                   value={depNetworkId}
-                  onChange={(e) => setDepNetworkId(e.target.value)}
+                  onChange={(e) => {
+                    setDepNetworkId(e.target.value);
+                    setActiveDeposit(null);
+                  }}
                   className="w-full py-2.5 px-3 bg-[#07090D] border border-white/[0.09] rounded-xl text-base sm:text-sm text-white focus:outline-none focus:border-emerald-500"
                 >
                   {selectedDepCurrency.networks.map((n) => (

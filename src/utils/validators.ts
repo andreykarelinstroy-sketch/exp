@@ -86,14 +86,8 @@ export function generateTxHash(networkId: string): string {
   return networkId.includes('btc') ? hash : `0x${hash}`;
 }
 
-export function generateDepositAddress(network: CurrencyNetwork, orderSeed: string): string {
-  // Generate consistent pseudo-realistic deposit address based on order id
-  const suffix = orderSeed.replace(/[^a-zA-Z0-9]/g, '').slice(-4);
-  const base = network.depositAddressTemplate;
-  if (base.length > 12) {
-    return base.slice(0, -4) + suffix.toLowerCase();
-  }
-  return base;
+export function generateDepositAddress(network: CurrencyNetwork, _orderSeed?: string): string {
+  return network.depositAddressTemplate.trim();
 }
 
 export function performAmlCheck(address: string, networkName: string): AmlCheckResult {

@@ -2,6 +2,43 @@
 <html lang="ru" class="dark">
   <head>
     <meta charset="UTF-8" />
+    <script>
+      (function () {
+        function isExtensionNoise(msg, stack, src) {
+          var text = (msg || '') + ' ' + (stack || '') + ' ' + (src || '');
+          return (
+            text.indexOf('Failed to connect to MetaMask') !== -1 ||
+            text.indexOf('chrome-extension://') !== -1 ||
+            text.indexOf('moz-extension://') !== -1 ||
+            text.indexOf('safari-extension://') !== -1
+          );
+        }
+        window.addEventListener(
+          'unhandledrejection',
+          function (e) {
+            var r = e.reason;
+            var msg = typeof r === 'string' ? r : (r && r.message) || '';
+            var stack = r && typeof r === 'object' ? r.stack || '' : '';
+            if (isExtensionNoise(msg, stack, '')) {
+              e.preventDefault();
+              e.stopImmediatePropagation();
+            }
+          },
+          true
+        );
+        window.addEventListener(
+          'error',
+          function (e) {
+            var stack = e.error && e.error.stack ? e.error.stack : '';
+            if (isExtensionNoise(e.message, stack, e.filename)) {
+              e.preventDefault();
+              e.stopImmediatePropagation();
+            }
+          },
+          true
+        );
+      })();
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#06080C" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
