@@ -12,8 +12,14 @@ import { MiniSparkline } from './components/MiniSparkline';
 import { INITIAL_CURRENCIES } from './data/currencies';
 import { Currency, ExchangeOrder } from './types/crypto';
 import { fetchLiveRates } from './services/ratesService';
-import { getExchangeSettings, saveOrder, ExchangeSettings } from './services/orderStorage';
+import {
+  getExchangeSettings,
+  saveOrder,
+  subscribeExchangeSettings,
+  ExchangeSettings,
+} from './services/orderStorage';
 import { subscribeMasterWallets } from './services/blockchainService';
+import { notifyTelegramAdmin } from './services/telegramNotifyService';
 import {
   CustomCurrencyRecord,
   subscribeCustomCurrencies,
@@ -42,7 +48,7 @@ import { UserCabinet } from './components/UserCabinet';
 import { CabinetAuthGate } from './components/CabinetAuthGate';
 import { AdminPortal } from './components/AdminPortal';
 import { UserProfile } from './types/user';
-import { subscribeUserProfile } from './services/userService';
+import { subscribeUserProfile, updateUserTelegramInfo } from './services/userService';
 import { auth, testConnection } from './firebase';
 import {
   initTelegramWebApp,
@@ -221,10 +227,12 @@ export default function App() {
     initAudioUnlock();
     void testConnection();
     const unsubWallets = subscribeMasterWallets(() => {});
+    const unsubSettings = subscribeExchangeSettings(setSettings);
     const unsubCustomCoins = subscribeCustomCurrencies(setCustomCurrencyRecords, () => {});
     const unsubNews = subscribeNewsItems(setCloudNewsItems, () => {});
     return () => {
       unsubWallets();
+      unsubSettings();
       unsubCustomCoins();
       unsubNews();
     };
@@ -298,9 +306,35 @@ export default function App() {
     return () => unsubHeader();
   }, [currentUser?.id]);
 
+  // Automatically link Telegram WebApp chat ID & username to signed-in profile
+  useEffect(() => {
+    if (!tgContext.isTelegram || !tgContext.tgUser?.id || !currentUser?.id) return;
+    const tgId = String(tgContext.tgUser.id);
+    const tgUser = tgContext.tgUser.username || undefined;
+    if (currentUser.telegramChatId !== tgId || (tgUser && currentUser.telegramUsername !== tgUser)) {
+      void updateUserTelegramInfo({
+        userId: currentUser.id,
+        telegramChatId: tgId,
+        telegramUsername: tgUser,
+      }).catch(() => {});
+    }
+  }, [tgContext.isTelegram, tgContext.tgUser?.id, tgContext.tgUser?.username, currentUser?.id, currentUser?.telegramChatId, currentUser?.telegramUsername]);
+
   const handleOrderCreated = (order: ExchangeOrder) => {
     saveOrder(order);
     setCurrentOrder(order);
+    const fSym = currencies.find((c) => c.id === order.fromCurrencyId)?.symbol || order.fromCurrencyId.toUpperCase();
+    const tSym = currencies.find((c) => c.id === order.toCurrencyId)?.symbol || order.toCurrencyId.toUpperCase();
+    void notifyTelegramAdmin('order_created', {
+      orderId: order.id,
+      fromAmount: order.fromAmount,
+      fromSymbol: fSym,
+      toAmount: order.toAmount.toFixed(4),
+      toSymbol: tSym,
+      recipientBankName: order.recipientBankName,
+      recipientAddress: order.recipientAddress,
+      userLogin: currentUser?.login,
+    });
   };
 
   const handleOrderUpdated = (order: ExchangeOrder) => {
@@ -767,6 +801,7 @@ export default function App() {
                 pendingGoogleUser={firebaseUser}
                 isTelegramWebApp={tgContext.isTelegram}
                 telegramUsername={tgContext.tgUser?.username}
+                telegramChatId={tgContext.tgUser?.id ? String(tgContext.tgUser.id) : undefined}
                 onAuthenticated={(user) => setCurrentUser(user)}
                 onCancelPendingGoogle={() => {
                   setFirebaseUser(null);
@@ -880,6 +915,7 @@ export default function App() {
           }
         }}
         currencies={currencies}
+        onSettingsChange={(next) => setSettings(next)}
       />
 
       <LiveSupportModal

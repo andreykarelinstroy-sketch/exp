@@ -26,12 +26,20 @@ import {
   Pencil,
   Volume2,
   VolumeX,
+  BellRing,
+  Bot,
+  Settings,
+  Check,
+  Ban,
 } from 'lucide-react';
 import {
   initAudioUnlock,
   isSoundEnabled,
   setSoundEnabled,
   playSound,
+  unlockAudio,
+  isAudioUnlocked,
+  subscribeAudioUnlock,
 } from '../services/soundService';
 import { UserProfile, WithdrawalTransaction, DepositTransaction } from '../types/user';
 import { Currency, ExchangeOrder } from '../types/crypto';
@@ -46,6 +54,7 @@ import {
   saveMasterWallets,
   subscribeMasterWallets,
   getExplorerAddressUrl,
+  getExplorerTxUrl,
   MasterWalletsConfig,
 } from '../services/blockchainService';
 import {
@@ -58,8 +67,23 @@ import {
   resolveDisputeAndManualPayout,
   rejectWithdrawalAndRefund,
   assignUserDepositWallet,
+  adminApproveDeposit,
+  adminRejectDeposit,
+  adminAdjustUserBalance,
 } from '../services/userService';
-import { subscribeAllOrdersForAdmin } from '../services/orderStorage';
+import {
+  ExchangeSettings,
+  getExchangeSettings,
+  subscribeAllOrdersForAdmin,
+  subscribeExchangeSettings,
+  saveCloudExchangeSettings,
+} from '../services/orderStorage';
+import {
+  fetchTelegramStatus,
+  notifyTelegramAdmin,
+  notifyTelegramClient,
+  TelegramConfigStatus,
+} from '../services/telegramNotifyService';
 import {
   SupportThread,
   SupportMessage,
@@ -90,7 +114,15 @@ interface AdminPortalProps {
   onClose: () => void;
   currencies: Currency[];
   onDataChanged?: () => void;
+  onSettingsChange?: (next: ExchangeSettings) => void;
 }
+
+const FREEZE_REASON_PRESETS = [
+  'AML-риск / Высокий скоринг входящего адреса',
+  'Сбой карты / блокировка банка получателя',
+  'Проверка лимита верификации и источника средств',
+  'Необходимо указать резервные чистые реквизиты',
+];
 
 const ADMIN_SESSION_LOCK_KEY = 'kryptonex_admin_locked_v1';
 const ADMIN_PIN_STORAGE_KEY = 'kryptonex_admin_pin_v1';
@@ -108,6 +140,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   onClose,
   currencies,
   onDataChanged,
+  onSettingsChange,
 }) => {
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(() => auth.currentUser);
   const [isScreenLocked, setIsScreenLocked] = useState<boolean>(() => {
@@ -224,8 +257,32 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   );
   const [customTxHashInput, setCustomTxHashInput] = useState('');
 
+  const [approvingDeposit, setApprovingDeposit] = useState<DepositTransaction | null>(null);
+  const [approveDepositNoteInput, setApproveDepositNoteInput] = useState(
+    'Поступление проверено и подтверждено оператором'
+  );
+  const [approveDepositTxInput, setApproveDepositTxInput] = useState('');
+
+  const [rejectingDeposit, setRejectingDeposit] = useState<DepositTransaction | null>(null);
+  const [rejectDepositReasonInput, setRejectDepositReasonInput] = useState(
+    'Поступление средств не обнаружено в блокчейне. Обратитесь в чат поддержки.'
+  );
+
+  const [adjustingBalanceUser, setAdjustingBalanceUser] = useState<UserProfile | null>(null);
+  const [adjCurrencyId, setAdjCurrencyId] = useState('usdt');
+  const [adjMode, setAdjMode] = useState<'add' | 'subtract' | 'set'>('add');
+  const [adjAmountInput, setAdjAmountInput] = useState('');
+  const [adjNoteInput, setAdjNoteInput] = useState('Корректировка баланса оператором');
+
+  const [disputesFilter, setDisputesFilter] = useState<'attention' | 'all'>('attention');
+  const [cloudSettings, setCloudSettings] = useState<ExchangeSettings>(() => getExchangeSettings());
+  const [isSavingSettings, setIsSavingSettings] = useState(false);
+  const [tgBotStatus, setTgBotStatus] = useState<TelegramConfigStatus | null>(null);
+  const [isTestingTg, setIsTestingTg] = useState(false);
+
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [soundEnabled, setSoundEnabledState] = useState<boolean>(() => isSoundEnabled());
+  const [audioReady, setAudioReady] = useState<boolean>(() => isAudioUnlocked());
   const [isActionSubmitting, setIsActionSubmitting] = useState(false);
 
   const threadsHydratedRef = useRef(false);
@@ -235,15 +292,57 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const withdrawalsHydratedRef = useRef(false);
   const knownWithdrawalStateRef = useRef<Record<string, string>>({});
   const ordersHydratedRef = useRef(false);
-  const knownOrderIdsRef = useRef<Set<string>>(new Set());
+  const knownOrderStateRef = useRef<Record<string, string>>({});
+  const activeChatHydratedRef = useRef(false);
+  const knownActiveChatMsgIdsRef = useRef<Set<string>>(new Set());
+  const lastMessageAlertAtRef = useRef<number>(0);
+  const titleResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const originalTitleRef = useRef<string>(typeof document !== 'undefined' ? document.title : 'KryptonEX');
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3500);
+    setTimeout(() => setToastMessage(null), 4000);
+  };
+
+  const triggerOperatorAlert = (kind: 'message' | 'funds', notice: string) => {
+    if (kind === 'message') {
+      lastMessageAlertAtRef.current = Date.now();
+    }
+    playSound(kind);
+    if (notice) {
+      showToast(notice);
+      if (typeof document !== 'undefined') {
+        if (!originalTitleRef.current || originalTitleRef.current.startsWith('🔔')) {
+          originalTitleRef.current = 'KryptonEX - Онлайн Криптообменник';
+        }
+        document.title = `🔔 ${notice}`;
+        if (titleResetTimerRef.current) clearTimeout(titleResetTimerRef.current);
+        titleResetTimerRef.current = setTimeout(() => {
+          document.title = originalTitleRef.current;
+        }, 6000);
+      }
+      if (
+        typeof Notification !== 'undefined' &&
+        Notification.permission === 'granted' &&
+        typeof document !== 'undefined' &&
+        document.hidden
+      ) {
+        try {
+          new Notification('KryptonEX · Операторский терминал', { body: notice });
+        } catch {
+          // ignore notification constructor errors in restricted webviews
+        }
+      }
+    }
   };
 
   useEffect(() => {
     initAudioUnlock();
+    const unsubAudio = subscribeAudioUnlock(setAudioReady);
+    return () => {
+      unsubAudio();
+      if (titleResetTimerRef.current) clearTimeout(titleResetTimerRef.current);
+    };
   }, []);
 
   useEffect(() => {
@@ -266,7 +365,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       withdrawalsHydratedRef.current = false;
       knownWithdrawalStateRef.current = {};
       ordersHydratedRef.current = false;
-      knownOrderIdsRef.current = new Set();
+      knownOrderStateRef.current = {};
       return;
     }
 
@@ -312,8 +411,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         });
         knownWithdrawalStateRef.current = nextMap;
         if (triggerFundsSound) {
-          playSound('funds');
-          if (lastNotice) showToast(lastNotice);
+          triggerOperatorAlert('funds', lastNotice);
         }
       },
       (err) => {
@@ -341,18 +439,23 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         list.forEach((d) => {
           nextMap[d.id] = d.status;
           const prevStatus = knownDepositStatusRef.current[d.id];
-          if (!prevStatus || (prevStatus !== 'confirmed' && d.status === 'confirmed')) {
+          if (
+            !prevStatus ||
+            (prevStatus !== 'awaiting_verification' && d.status === 'awaiting_verification') ||
+            (prevStatus !== 'confirmed' && d.status === 'confirmed')
+          ) {
             triggerFundsSound = true;
             lastNotice =
-              d.status === 'confirmed'
-                ? `Средства отправлены / депозит +${d.amount} ${d.currencyId.toUpperCase()}`
+              d.status === 'awaiting_verification'
+                ? `Клиент нажал «Средства отправлены»: +${d.amount} ${d.currencyId.toUpperCase()}`
+                : d.status === 'confirmed'
+                ? `Депозит подтверждён: +${d.amount} ${d.currencyId.toUpperCase()}`
                 : `Новая заявка на депозит: +${d.amount} ${d.currencyId.toUpperCase()}`;
           }
         });
         knownDepositStatusRef.current = nextMap;
         if (triggerFundsSound) {
-          playSound('funds');
-          if (lastNotice) showToast(lastNotice);
+          triggerOperatorAlert('funds', lastNotice);
         }
       },
       (err) => {
@@ -365,25 +468,32 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       (list) => {
         setOrders(list);
         if (!ordersHydratedRef.current) {
-          knownOrderIdsRef.current = new Set(list.map((o) => o.id));
+          const map: Record<string, string> = {};
+          list.forEach((o) => {
+            map[o.id] = o.status;
+          });
+          knownOrderStateRef.current = map;
           ordersHydratedRef.current = true;
           return;
         }
 
-        let hasNewOrder = false;
+        let hasOrderEvent = false;
         let lastOrderNotice = '';
-        const nextSet = new Set<string>();
+        const nextMap: Record<string, string> = {};
         list.forEach((o) => {
-          nextSet.add(o.id);
-          if (!knownOrderIdsRef.current.has(o.id)) {
-            hasNewOrder = true;
+          nextMap[o.id] = o.status;
+          const prevStatus = knownOrderStateRef.current[o.id];
+          if (!prevStatus) {
+            hasOrderEvent = true;
             lastOrderNotice = `Новая заявка на обмен: ${o.fromAmount} ${o.fromCurrencyId.toUpperCase()} → ${o.toCurrencyId.toUpperCase()}`;
+          } else if (prevStatus === 'waiting_deposit' && o.status !== 'waiting_deposit') {
+            hasOrderEvent = true;
+            lastOrderNotice = `Клиент отметил оплату по обмену ${o.id} (${o.fromAmount} ${o.fromCurrencyId.toUpperCase()})`;
           }
         });
-        knownOrderIdsRef.current = nextSet;
-        if (hasNewOrder) {
-          playSound('funds');
-          if (lastOrderNotice) showToast(lastOrderNotice);
+        knownOrderStateRef.current = nextMap;
+        if (hasOrderEvent) {
+          triggerOperatorAlert('funds', lastOrderNotice);
         }
       },
       (err) => {
@@ -420,8 +530,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         });
         knownThreadUnreadRef.current = nextMap;
         if (hasIncomingMsg) {
-          playSound('message');
-          if (senderNotice) showToast(senderNotice);
+          triggerOperatorAlert('message', senderNotice);
         }
       },
       (err) => {
@@ -430,6 +539,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       }
     );
     const unsubWallets = subscribeMasterWallets(setWalletsConfig);
+    const unsubSettings = subscribeExchangeSettings((next) => {
+      setCloudSettings(next);
+      if (onSettingsChange) onSettingsChange(next);
+    });
+    void fetchTelegramStatus().then(setTgBotStatus);
     const unsubCustomCurrencies = subscribeCustomCurrencies(setCustomCurrencies, (err) => {
       console.warn('Admin custom currencies subscription warning:', err);
     });
@@ -444,6 +558,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       unsubOrders();
       unsubThreads();
       unsubWallets();
+      unsubSettings();
       unsubCustomCurrencies();
       unsubNews();
     };
@@ -484,6 +599,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
   // Subscribe to selected thread messages in real time
   useEffect(() => {
+    activeChatHydratedRef.current = false;
+    knownActiveChatMsgIdsRef.current = new Set();
+
     if (!isOpen || !isAuthenticated || activeTab !== 'chat' || !activeChatUserId) {
       setActiveChatMessages([]);
       return;
@@ -498,6 +616,29 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       (msgs) => {
         setActiveChatMessages(msgs);
         setTimeout(() => chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
+
+        if (!activeChatHydratedRef.current) {
+          knownActiveChatMsgIdsRef.current = new Set(msgs.map((m) => m.id));
+          activeChatHydratedRef.current = true;
+          return;
+        }
+
+        let hasNewUserMsg = false;
+        const nextIds = new Set<string>();
+        msgs.forEach((m) => {
+          nextIds.add(m.id);
+          if (!knownActiveChatMsgIdsRef.current.has(m.id) && m.sender === 'user') {
+            hasNewUserMsg = true;
+          }
+        });
+        knownActiveChatMsgIdsRef.current = nextIds;
+
+        if (hasNewUserMsg && Date.now() - lastMessageAlertAtRef.current > 1500) {
+          triggerOperatorAlert(
+            'message',
+            `Новое сообщение в активном чате (${activeChatThread?.userLogin ? `@${activeChatThread.userLogin}` : 'клиент'})`
+          );
+        }
       },
       (err) => {
         console.warn('Admin chat messages subscription warning:', err);
@@ -750,6 +891,13 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       playSound('outgoing');
       setChatReplyInput('');
       await markThreadReadByAdmin(activeChatUserId).catch(() => {});
+      if (client?.telegramChatId) {
+        void notifyTelegramClient({
+          clientChatId: client.telegramChatId,
+          kind: 'support_reply',
+          data: { text },
+        });
+      }
     } catch (err) {
       console.error('Failed to send admin reply:', err);
       showToast('Не удалось отправить ответ клиенту. Попробуйте ещё раз.');
@@ -767,6 +915,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         freezeReasonInput.trim().slice(0, 390) ||
         'Подозрительная активность / Проверка происхождения средств (AML)';
       await freezeUserWithdrawals(freezingUser.id, reason, withdrawals);
+      void notifyTelegramClient({
+        clientChatId: freezingUser.telegramChatId,
+        kind: 'withdrawal_frozen',
+        data: { reason },
+      });
       showToast(`Выводы для клиента @${freezingUser.login} заморожены.`);
       setFreezingUser(null);
     } catch (err) {
@@ -784,6 +937,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     try {
       await unfreezeUserWithdrawals(userId, withdrawals);
       const client = users.find((u) => u.id === userId);
+      void notifyTelegramClient({
+        clientChatId: client?.telegramChatId,
+        kind: 'withdrawal_unfrozen',
+        data: {},
+      });
       showToast(`Выводы для клиента @${client?.login || userId} разблокированы, баннер спора снят.`);
     } catch (err) {
       console.error('Unfreeze user error:', err);
@@ -802,6 +960,12 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         withdrawalFreezeReasonInput.trim().slice(0, 390) ||
         'Проверка безопасности и реквизитов получателя';
       await freezeWithdrawalAndOpenDispute(freezingWithdrawal.id, reason);
+      const client = users.find((u) => u.id === freezingWithdrawal.userId);
+      void notifyTelegramClient({
+        clientChatId: client?.telegramChatId,
+        kind: 'withdrawal_frozen',
+        data: { refId: freezingWithdrawal.id, reason },
+      });
       showToast(`Заявка ${freezingWithdrawal.id} заморожена, открыт спор.`);
       setFreezingWithdrawal(null);
     } catch (err) {
@@ -825,15 +989,28 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     setIsActionSubmitting(true);
     try {
       const finalAddress = selectedPayoutAddress.trim() || resolvingWithdrawal.targetAddress;
+      const note = resolutionNoteInput.trim().slice(0, 390);
       const res = await resolveDisputeAndManualPayout({
         withdrawalId: resolvingWithdrawal.id,
-        resolutionNote: resolutionNoteInput.trim().slice(0, 390),
+        resolutionNote: note,
         payoutAddress: finalAddress,
         customTxHash: customTxHashInput.trim() || undefined,
       });
 
       if (res.success) {
         playSound('outgoing');
+        const client = users.find((u) => u.id === resolvingWithdrawal.userId);
+        void notifyTelegramClient({
+          clientChatId: client?.telegramChatId,
+          kind: 'withdrawal_completed',
+          data: {
+            refId: resolvingWithdrawal.id,
+            amount: resolvingWithdrawal.receiveAmount,
+            symbol: resolvingWithdrawal.currencyId.toUpperCase(),
+            address: finalAddress,
+            note,
+          },
+        });
         showToast(
           `Спор решен. Выплата ${resolvingWithdrawal.id} отправлена на адрес ${finalAddress}.`
         );
@@ -859,11 +1036,22 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       const reason =
         rejectReasonInput.trim().slice(0, 390) || 'Отклонено службой безопасности';
       const updated = await rejectWithdrawalAndRefund(rejectingWithdrawal.id, reason);
-      if (updated) {
+      if (updated.success) {
         playSound('outgoing');
+        const client = users.find((u) => u.id === rejectingWithdrawal.userId);
+        void notifyTelegramClient({
+          clientChatId: client?.telegramChatId,
+          kind: 'withdrawal_rejected',
+          data: {
+            refId: rejectingWithdrawal.id,
+            amount: rejectingWithdrawal.amount,
+            symbol: rejectingWithdrawal.currencyId.toUpperCase(),
+            reason,
+          },
+        });
         showToast(`Вывод ${rejectingWithdrawal.id} отклонён, средства возвращены на баланс клиента.`);
       } else {
-        showToast('Заявка уже завершена или отменена.');
+        showToast(updated.error || 'Заявка уже завершена или отменена.');
       }
       setRejectingWithdrawal(null);
     } catch (err) {
@@ -875,6 +1063,161 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       );
     } finally {
       setIsActionSubmitting(false);
+    }
+  };
+
+  // Action: Admin confirms & credits deposit
+  const handleConfirmApproveDeposit = async () => {
+    if (!approvingDeposit || isActionSubmitting) return;
+    setIsActionSubmitting(true);
+    try {
+      const note = approveDepositNoteInput.trim().slice(0, 390) || undefined;
+      const res = await adminApproveDeposit(
+        approvingDeposit.id,
+        note,
+        approveDepositTxInput.trim() || undefined
+      );
+      if (res.success) {
+        playSound('outgoing');
+        const client = users.find((u) => u.id === approvingDeposit.userId);
+        void notifyTelegramClient({
+          clientChatId: client?.telegramChatId,
+          kind: 'deposit_approved',
+          data: {
+            refId: approvingDeposit.id,
+            amount: approvingDeposit.amount,
+            symbol: approvingDeposit.currencyId.toUpperCase(),
+            note: note || '',
+          },
+        });
+        showToast(
+          `Депозит ${approvingDeposit.id} (+${approvingDeposit.amount} ${approvingDeposit.currencyId.toUpperCase()}) подтверждён и зачислен.`
+        );
+        setApprovingDeposit(null);
+        setApproveDepositTxInput('');
+      } else {
+        showToast(res.error || 'Не удалось подтвердить депозит.');
+      }
+    } catch (err) {
+      console.error('Approve deposit error:', err);
+      showToast(err instanceof Error ? err.message : 'Ошибка подтверждения депозита.');
+    } finally {
+      setIsActionSubmitting(false);
+    }
+  };
+
+  // Action: Admin rejects deposit
+  const handleConfirmRejectDeposit = async () => {
+    if (!rejectingDeposit || isActionSubmitting) return;
+    setIsActionSubmitting(true);
+    try {
+      const reason =
+        rejectDepositReasonInput.trim().slice(0, 390) ||
+        'Поступление средств не подтверждено оператором';
+      const res = await adminRejectDeposit(rejectingDeposit.id, reason);
+      if (res.success) {
+        const client = users.find((u) => u.id === rejectingDeposit.userId);
+        void notifyTelegramClient({
+          clientChatId: client?.telegramChatId,
+          kind: 'deposit_rejected',
+          data: {
+            refId: rejectingDeposit.id,
+            amount: rejectingDeposit.amount,
+            symbol: rejectingDeposit.currencyId.toUpperCase(),
+            reason,
+          },
+        });
+        showToast(`Депозит ${rejectingDeposit.id} отклонён.`);
+        setRejectingDeposit(null);
+      } else {
+        showToast(res.error || 'Не удалось отклонить депозит.');
+      }
+    } catch (err) {
+      console.error('Reject deposit error:', err);
+      showToast(err instanceof Error ? err.message : 'Ошибка отклонения депозита.');
+    } finally {
+      setIsActionSubmitting(false);
+    }
+  };
+
+  // Action: Admin manual balance adjustment
+  const handleConfirmAdjustBalance = async () => {
+    if (!adjustingBalanceUser || isActionSubmitting) return;
+    const numericAmount = parseFloat(adjAmountInput);
+    if (!Number.isFinite(numericAmount) || numericAmount < 0) {
+      showToast('Введите корректное число.');
+      return;
+    }
+    setIsActionSubmitting(true);
+    try {
+      const res = await adminAdjustUserBalance({
+        userId: adjustingBalanceUser.id,
+        currencyId: adjCurrencyId,
+        mode: adjMode,
+        amount: numericAmount,
+      });
+      if (res.success) {
+        playSound('outgoing');
+        void notifyTelegramClient({
+          clientChatId: adjustingBalanceUser.telegramChatId,
+          kind: 'balance_adjusted',
+          data: {
+            delta: res.delta ?? 0,
+            symbol: adjCurrencyId.toUpperCase(),
+            newBalance: res.nextBalance ?? 0,
+            note: adjNoteInput.trim().slice(0, 300),
+          },
+        });
+        showToast(
+          `Баланс @${adjustingBalanceUser.login} (${adjCurrencyId.toUpperCase()}) обновлён: ${res.nextBalance}.`
+        );
+        setAdjustingBalanceUser(null);
+        setAdjAmountInput('');
+      } else {
+        showToast(res.error || 'Не удалось обновить баланс.');
+      }
+    } catch (err) {
+      console.error('Adjust balance error:', err);
+      showToast(err instanceof Error ? err.message : 'Ошибка изменения баланса.');
+    } finally {
+      setIsActionSubmitting(false);
+    }
+  };
+
+  // Action: Save global exchange settings to Firestore
+  const handleSaveCloudSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSavingSettings) return;
+    setIsSavingSettings(true);
+    try {
+      const saved = await saveCloudExchangeSettings(cloudSettings);
+      setCloudSettings(saved);
+      if (onSettingsChange) onSettingsChange(saved);
+      showToast('Настройки комиссий и обмена сохранены и синхронизированы для всех клиентов.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Не удалось сохранить настройки.');
+    } finally {
+      setIsSavingSettings(false);
+    }
+  };
+
+  // Action: Test Telegram Bot admin notification
+  const handleTestTelegramNotification = async () => {
+    if (isTestingTg) return;
+    setIsTestingTg(true);
+    try {
+      const status = await fetchTelegramStatus();
+      setTgBotStatus(status);
+      const res = await notifyTelegramAdmin('test_admin');
+      if (!res.configured) {
+        showToast('Добавьте TELEGRAM_BOT_TOKEN и TELEGRAM_ADMIN_CHAT_ID в переменные окружения сервера / Netlify.');
+      } else if (res.delivered) {
+        showToast('Тестовое уведомление отправлено вашему Telegram-боту!');
+      } else {
+        showToast(res.error || 'Telegram API вернул ошибку. Проверьте Chat ID и запуск бота (/start).');
+      }
+    } finally {
+      setIsTestingTg(false);
     }
   };
 
@@ -974,6 +1317,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const pendingOrFrozenWithdrawals = withdrawals.filter(
     (w) => w.status === 'pending' || w.status === 'frozen_by_admin' || w.status === 'in_dispute'
   );
+  const pendingOrAwaitingDeposits = deposits.filter(
+    (d) => d.status === 'awaiting_verification' || d.status === 'pending'
+  );
+  const awaitingDepositsCount = deposits.filter((d) => d.status === 'awaiting_verification').length;
+  const totalAttentionCount = pendingOrFrozenWithdrawals.length + awaitingDepositsCount;
   const totalUnreadChats = supportThreads.reduce((sum, t) => sum + (t.unreadByAdmin || 0), 0);
   const activeChatUser = activeChatThread
     ? users.find((u) => u.id === activeChatThread.userId)
@@ -1006,14 +1354,45 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
+            {soundEnabled && (
+              <button
+                type="button"
+                onClick={async () => {
+                  initAudioUnlock();
+                  await unlockAudio();
+                  setAudioReady(true);
+                  playSound('funds');
+                  showToast('Звуковые уведомления оператора активны (тестовый сигнал воспроизведён).');
+                  if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+                    void Notification.requestPermission().catch(() => {});
+                  }
+                }}
+                className={`px-2.5 py-1.5 text-xs border rounded-lg transition-colors flex items-center gap-1.5 ${
+                  audioReady
+                    ? 'bg-white/[0.04] hover:bg-white/[0.08] text-slate-300 border-white/[0.08]'
+                    : 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border-amber-500/40 animate-pulse'
+                }`}
+                title="Активировать и проверить звук уведомлений"
+              >
+                <BellRing className="w-3.5 h-3.5" />
+                <span>{audioReady ? 'Тест' : 'Включить звук'}</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
                 initAudioUnlock();
                 const next = !soundEnabled;
                 setSoundEnabled(next);
                 setSoundEnabledState(next);
-                if (next) playSound('outgoing');
+                if (next) {
+                  await unlockAudio();
+                  setAudioReady(true);
+                  playSound('outgoing');
+                  if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+                    void Notification.requestPermission().catch(() => {});
+                  }
+                }
               }}
               className={`px-2.5 py-1.5 text-xs border rounded-lg transition-colors flex items-center gap-1.5 ${
                 soundEnabled
@@ -1148,9 +1527,14 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 </div>
               </div>
               <div className="px-3.5 sm:px-5 py-2.5 sm:py-3.5">
-                <div className="text-[11px] text-slate-400">Заявок на вывод в работе</div>
+                <div className="text-[11px] text-slate-400">Ожидают проверки / выплаты</div>
                 <div className="font-mono text-base sm:text-lg font-bold text-emerald-400 tabular-nums mt-0.5">
-                  {pendingOrFrozenWithdrawals.length}
+                  {totalAttentionCount}
+                  {awaitingDepositsCount > 0 && (
+                    <span className="text-xs text-amber-300 font-normal ml-1.5">
+                      ({awaitingDepositsCount} депоз.)
+                    </span>
+                  )}
                 </div>
               </div>
               <div className="px-3.5 sm:px-5 py-2.5 sm:py-3.5">
@@ -1242,8 +1626,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 >
                   <Scale className="w-3.5 h-3.5 text-amber-400" />
                   <span>
-                    Споры и выводы
-                    {pendingOrFrozenWithdrawals.length > 0 ? ` (${pendingOrFrozenWithdrawals.length})` : ''}
+                    Депозиты, выводы и споры
+                    {totalAttentionCount > 0 ? ` (${totalAttentionCount})` : ''}
                   </span>
                 </button>
 
@@ -1345,6 +1729,14 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                                     </span>
                                   </>
                                 )}
+                                {client.telegramChatId && (
+                                  <>
+                                    <span aria-hidden="true" className="text-slate-600">·</span>
+                                    <span className="text-cyan-400 font-mono">
+                                      TG: {client.telegramUsername ? `@${client.telegramUsername.replace(/^@/, '')}` : client.telegramChatId}
+                                    </span>
+                                  </>
+                                )}
                               </div>
 
                               {(client.freezeReason || client.disputeReason) && (
@@ -1355,6 +1747,21 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                             </div>
 
                             <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAdjustingBalanceUser(client);
+                                  setAdjCurrencyId(currencies[0]?.id || 'usdt');
+                                  setAdjMode('add');
+                                  setAdjAmountInput('');
+                                  setAdjNoteInput('Корректировка баланса оператором');
+                                }}
+                                className="px-3 py-1.5 bg-white/[0.05] hover:bg-white/[0.1] text-emerald-300 border border-white/[0.09] rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5"
+                              >
+                                <Coins className="w-3.5 h-3.5 text-emerald-400" />
+                                <span>Баланс</span>
+                              </button>
+
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1659,6 +2066,151 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       className="w-full py-2.5 bg-[#E2C98F] hover:bg-[#ecd7a7] text-[#080B10] font-bold rounded-xl text-xs transition-colors"
                     >
                       Обновить PIN-код
+                    </button>
+                  </div>
+                </div>
+
+                {/* Block C: Cloud Exchange Settings + Telegram Bot Integration */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                  <form
+                    onSubmit={handleSaveCloudSettings}
+                    className="lg:col-span-7 bg-[#0C1017] border border-white/[0.08] rounded-2xl p-6 space-y-4"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <Settings className="w-4 h-4 text-emerald-400" />
+                      <div>
+                        <h4 className="font-display text-sm font-semibold text-white">
+                          Глобальные настройки обменника (Cloud Sync)
+                        </h4>
+                        <p className="text-xs text-slate-400 mt-0.5">
+                          Комиссия и статус сервиса синхронизируются через Firestore для всех клиентов.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs text-slate-300 mb-1">Комиссия (%)</label>
+                        <input
+                          type="number"
+                          step="0.1"
+                          min="0"
+                          max="15"
+                          value={cloudSettings.serviceFeePercent}
+                          onChange={(e) =>
+                            setCloudSettings({
+                              ...cloudSettings,
+                              serviceFeePercent: parseFloat(e.target.value) || 0,
+                            })
+                          }
+                          className="w-full px-3 py-2 bg-[#07090D] border border-white/[0.09] rounded-xl text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-slate-300 mb-1">Надбавка Фикс (%)</label>
+                        <input
+                          type="number"
+                          step="0.1"
+                          min="0"
+                          max="15"
+                          value={cloudSettings.fixedRateSpreadPercent}
+                          onChange={(e) =>
+                            setCloudSettings({
+                              ...cloudSettings,
+                              fixedRateSpreadPercent: parseFloat(e.target.value) || 0,
+                            })
+                          }
+                          className="w-full px-3 py-2 bg-[#07090D] border border-white/[0.09] rounded-xl text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-slate-300 mb-1">Мин. сумма ($)</label>
+                        <input
+                          type="number"
+                          step="1"
+                          min="1"
+                          max="10000"
+                          value={cloudSettings.minUsdAmount}
+                          onChange={(e) =>
+                            setCloudSettings({
+                              ...cloudSettings,
+                              minUsdAmount: parseFloat(e.target.value) || 15,
+                            })
+                          }
+                          className="w-full px-3 py-2 bg-[#07090D] border border-white/[0.09] rounded-xl text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                      <label className="flex items-center gap-2.5 text-xs text-slate-300 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={cloudSettings.isExchangePaused}
+                          onChange={(e) =>
+                            setCloudSettings({ ...cloudSettings, isExchangePaused: e.target.checked })
+                          }
+                          className="w-4 h-4 rounded border-white/20 bg-[#07090D] text-amber-500 focus:ring-amber-500"
+                        />
+                        <span className={cloudSettings.isExchangePaused ? 'text-amber-300 font-semibold' : ''}>
+                          Поставить обмены на техническую паузу
+                        </span>
+                      </label>
+
+                      <button
+                        type="submit"
+                        disabled={isSavingSettings}
+                        className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-[#04120C] font-bold rounded-xl text-xs transition-colors"
+                      >
+                        {isSavingSettings ? 'Сохранение...' : 'Сохранить настройки в облаке'}
+                      </button>
+                    </div>
+                  </form>
+
+                  <div className="lg:col-span-5 bg-[#0C1017] border border-white/[0.08] rounded-2xl p-6 space-y-4 flex flex-col justify-between">
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Bot className="w-4 h-4 text-cyan-400" />
+                          <h4 className="font-display text-sm font-semibold text-white">
+                            Уведомления в Telegram Бота
+                          </h4>
+                        </div>
+                        <span
+                          className={`text-[11px] font-mono font-medium ${
+                            tgBotStatus?.configured ? 'text-emerald-400' : 'text-amber-300'
+                          }`}
+                        >
+                          {tgBotStatus?.configured ? 'Активно' : 'Ожидает ключей'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-400 leading-relaxed">
+                        Бот отправляет мгновенные алерты оператору о новых сообщениях, депозитах («Средства отправлены»), заявках на вывод, спорах и клиентам — статусы операций.
+                      </p>
+                      <div className="p-3 rounded-xl bg-[#07090D] border border-white/[0.07] text-[11px] font-mono space-y-1">
+                        <div className="flex justify-between">
+                          <span className="text-slate-400">TELEGRAM_BOT_TOKEN:</span>
+                          <span className={tgBotStatus?.hasBotToken ? 'text-emerald-400' : 'text-slate-500'}>
+                            {tgBotStatus?.hasBotToken ? 'задан' : 'не задан'}
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-slate-400">TELEGRAM_ADMIN_CHAT_ID:</span>
+                          <span className={tgBotStatus?.hasAdminChatId ? 'text-emerald-400' : 'text-slate-500'}>
+                            {tgBotStatus?.hasAdminChatId ? 'задан' : 'не задан'}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={isTestingTg}
+                      onClick={() => void handleTestTelegramNotification()}
+                      className="w-full py-2.5 bg-cyan-500/15 hover:bg-cyan-500/25 disabled:opacity-50 border border-cyan-500/35 text-cyan-300 font-semibold rounded-xl text-xs transition-colors flex items-center justify-center gap-2"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>{isTestingTg ? 'Отправка теста...' : 'Отправить тест в Telegram'}</span>
                     </button>
                   </div>
                 </div>
@@ -2480,25 +3032,203 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               </div>
             )}
 
-            {/* TAB 4: DISPUTES & MANUAL WITHDRAWALS */}
-            {activeTab === 'disputes' && (
-              <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4">
-                <div>
-                  <h4 className="font-display text-sm font-semibold text-white">
-                    Центр споров и ручной вывод средств
-                  </h4>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    Заморозка спорных выплат, проверка новых реквизитов клиента и ручная отправка средств
-                  </p>
+            {/* TAB 4: DEPOSITS VERIFICATION, DISPUTES & MANUAL WITHDRAWALS */}
+            {activeTab === 'disputes' && (() => {
+              const displayedDeposits =
+                disputesFilter === 'attention' ? pendingOrAwaitingDeposits : deposits;
+              const displayedWithdrawals =
+                disputesFilter === 'attention' ? pendingOrFrozenWithdrawals : withdrawals;
+
+              return (
+              <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h4 className="font-display text-sm font-semibold text-white">
+                      Проверка депозитов, споров и ручной вывод средств
+                    </h4>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      Подтверждение заявок «Средства отправлены», арбитраж спорных выплат и ручная отправка средств
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-1 p-1 bg-[#07090D] border border-white/[0.08] rounded-xl self-start">
+                    <button
+                      type="button"
+                      onClick={() => setDisputesFilter('attention')}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors ${
+                        disputesFilter === 'attention'
+                          ? 'bg-white/[0.1] text-white'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      Требуют внимания ({pendingOrAwaitingDeposits.length + pendingOrFrozenWithdrawals.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDisputesFilter('all')}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors ${
+                        disputesFilter === 'all'
+                          ? 'bg-white/[0.1] text-white'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      Все ({deposits.length + withdrawals.length})
+                    </button>
+                  </div>
                 </div>
 
-                <div className="space-y-3.5">
-                  {withdrawals.length === 0 ? (
-                    <div className="py-12 text-center text-xs text-slate-500">
-                      Заявок на вывод пока нет.
+                {/* Section A: Deposits Verification Queue */}
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h5 className="text-xs font-semibold uppercase tracking-wider text-[#E2C98F]">
+                      Пополнения баланса ({displayedDeposits.length})
+                    </h5>
+                  </div>
+
+                  {displayedDeposits.length === 0 ? (
+                    <div className="p-6 text-center bg-[#0C1017] border border-white/[0.07] rounded-2xl text-xs text-slate-500">
+                      Нет заявок на пополнение, ожидающих подтверждения.
                     </div>
                   ) : (
-                    withdrawals.map((w) => {
+                    <div className="space-y-3">
+                      {displayedDeposits.map((d) => {
+                        const client = users.find((u) => u.id === d.userId);
+                        const isAwaiting = d.status === 'awaiting_verification';
+                        const isPending = d.status === 'pending';
+
+                        return (
+                          <div
+                            key={d.id}
+                            className={`p-5 rounded-2xl border space-y-3 ${
+                              isAwaiting
+                                ? 'bg-amber-950/20 border-amber-500/45'
+                                : 'bg-[#0C1017] border-white/[0.08]'
+                            }`}
+                          >
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-white/[0.07]">
+                              <div>
+                                <div className="flex flex-wrap items-center gap-2 text-xs">
+                                  <span className="font-mono font-bold text-white">{d.id}</span>
+                                  <span className="text-slate-600">·</span>
+                                  <span className="font-mono text-[#E2C98F]">
+                                    @{client?.login || d.userId.slice(0, 8)}
+                                  </span>
+                                  <span className="text-slate-600">·</span>
+                                  <span
+                                    className={`font-medium ${
+                                      d.status === 'confirmed'
+                                        ? 'text-emerald-400'
+                                        : d.status === 'rejected'
+                                        ? 'text-red-400'
+                                        : isAwaiting
+                                        ? 'text-amber-300'
+                                        : 'text-slate-400'
+                                    }`}
+                                  >
+                                    {d.status === 'awaiting_verification'
+                                      ? 'Средства отправлены — ждёт проверки'
+                                      : d.status === 'confirmed'
+                                      ? 'Зачислено'
+                                      : d.status === 'rejected'
+                                      ? 'Отклонён'
+                                      : 'Ожидает оплаты'}
+                                  </span>
+                                </div>
+                                <span className="text-[11px] text-slate-500 font-mono mt-1 block">
+                                  {new Date(d.createdAt).toLocaleString('ru-RU')} · Сеть: {d.networkId}
+                                </span>
+                              </div>
+
+                              <div className="text-left sm:text-right">
+                                <span className="font-mono text-base font-bold text-emerald-400 tabular-nums">
+                                  +{d.amount} {d.currencyId.toUpperCase()}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="text-xs text-slate-300 space-y-1.5">
+                              <div>
+                                <span className="text-slate-400">Адрес приёма:</span>{' '}
+                                <span className="font-mono text-slate-200 select-all break-all">
+                                  {d.depositAddress}
+                                </span>
+                              </div>
+                              {d.depositMemo && (
+                                <div>
+                                  <span className="text-slate-400">Memo/Tag:</span>{' '}
+                                  <span className="font-mono text-[#E2C98F]">{d.depositMemo}</span>
+                                </div>
+                              )}
+                              {d.txHash && (
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-slate-400">TXID:</span>
+                                  <a
+                                    href={getExplorerTxUrl(d.txHash, d.networkId)}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="font-mono text-cyan-400 hover:underline break-all inline-flex items-center gap-1"
+                                  >
+                                    <span>{d.txHash}</span>
+                                    <ExternalLink className="w-3 h-3 shrink-0" />
+                                  </a>
+                                </div>
+                              )}
+                              {d.rejectionReason && (
+                                <p className="text-xs text-red-300">Причина отклонения: {d.rejectionReason}</p>
+                              )}
+                            </div>
+
+                            {(isAwaiting || isPending) && (
+                              <div className="pt-1 flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={isActionSubmitting}
+                                  onClick={() => {
+                                    setApprovingDeposit(d);
+                                    setApproveDepositNoteInput('Поступление проверено и подтверждено оператором');
+                                    setApproveDepositTxInput(d.txHash || '');
+                                  }}
+                                  className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-[#04120C] font-bold rounded-xl text-xs transition-colors flex items-center gap-1.5"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                  <span>Подтвердить и зачислить</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  disabled={isActionSubmitting}
+                                  onClick={() => {
+                                    setRejectingDeposit(d);
+                                    setRejectDepositReasonInput(
+                                      'Поступление средств не обнаружено в блокчейне. Обратитесь в чат поддержки.'
+                                    );
+                                  }}
+                                  className="px-3.5 py-2 bg-white/[0.04] hover:bg-red-950/50 text-red-400 border border-white/[0.08] hover:border-red-500/35 rounded-xl text-xs transition-colors flex items-center gap-1.5"
+                                >
+                                  <Ban className="w-3.5 h-3.5" />
+                                  <span>Отклонить</span>
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Section B: Withdrawals & Disputes */}
+                <div className="space-y-3 pt-2 border-t border-white/[0.07]">
+                  <h5 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                    Заявки на вывод и споры ({displayedWithdrawals.length})
+                  </h5>
+
+                  {displayedWithdrawals.length === 0 ? (
+                    <div className="py-10 text-center bg-[#0C1017] border border-white/[0.07] rounded-2xl text-xs text-slate-500">
+                      Заявок на вывод в выбранном фильтре пока нет.
+                    </div>
+                  ) : (
+                    displayedWithdrawals.map((w) => {
                       const client = users.find((u) => u.id === w.userId);
                       return (
                         <div
@@ -2546,6 +3276,12 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                           </div>
 
                           <div className="text-xs text-slate-300 space-y-2">
+                            {w.bankName && (
+                              <div>
+                                <span className="text-slate-400">Банк получателя:</span>{' '}
+                                <span className="font-semibold text-[#E2C98F]">{w.bankName}</span>
+                              </div>
+                            )}
                             {w.originalTargetAddress ? (
                               <div className="space-y-1">
                                 <div>
@@ -2651,7 +3387,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   )}
                 </div>
               </div>
-            )}
+              );
+            })()}
 
             {/* TAB 5: TRANSACTION HISTORY BY CLIENT ID */}
             {activeTab === 'history' && (
@@ -2780,6 +3517,18 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 Заморозить вывод · @{freezingUser.login}
               </h3>
             </div>
+            <div className="flex flex-wrap gap-1.5">
+              {FREEZE_REASON_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setFreezeReasonInput(preset)}
+                  className="px-2 py-1 bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.09] rounded-lg text-[11px] text-slate-300 text-left"
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
             <textarea
               value={freezeReasonInput}
               onChange={(e) => setFreezeReasonInput(e.target.value)}
@@ -2822,6 +3571,18 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             <h3 className="font-display text-sm font-semibold text-white">
               Заморозить вывод {freezingWithdrawal.id}
             </h3>
+            <div className="flex flex-wrap gap-1.5">
+              {FREEZE_REASON_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setWithdrawalFreezeReasonInput(preset)}
+                  className="px-2 py-1 bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.09] rounded-lg text-[11px] text-slate-300 text-left"
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
             <textarea
               value={withdrawalFreezeReasonInput}
               onChange={(e) => setWithdrawalFreezeReasonInput(e.target.value)}
@@ -2979,6 +3740,207 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-[#04120C] font-bold rounded-xl text-xs"
               >
                 {isActionSubmitting ? 'Обработка...' : 'Одобрить и выплатить'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: Approve Deposit */}
+      {approvingDeposit && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+          onClick={() => !isActionSubmitting && setApprovingDeposit(null)}
+        >
+          <div
+            className="w-full max-w-md surface-luxury rounded-2xl p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="font-display text-sm font-semibold text-white">
+              Подтвердить депозит · {approvingDeposit.id}
+            </h3>
+            <div className="p-3 bg-[#07090D] border border-white/[0.08] rounded-xl text-xs space-y-1 text-slate-300">
+              <div className="flex justify-between">
+                <span className="text-slate-400">Сумма к зачислению:</span>
+                <strong className="font-mono text-emerald-400">
+                  +{approvingDeposit.amount} {approvingDeposit.currencyId.toUpperCase()}
+                </strong>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">Сеть:</span>
+                <span className="font-mono text-white">{approvingDeposit.networkId}</span>
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs text-slate-300 mb-1">TXID (опционально):</label>
+              <input
+                type="text"
+                value={approveDepositTxInput}
+                onChange={(e) => setApproveDepositTxInput(e.target.value)}
+                placeholder="Хэш транзакции или пусто"
+                className="w-full p-2.5 bg-[#07090D] border border-white/[0.1] rounded-xl text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-300 mb-1">Комментарий клиенту:</label>
+              <textarea
+                value={approveDepositNoteInput}
+                onChange={(e) => setApproveDepositNoteInput(e.target.value)}
+                maxLength={390}
+                rows={2}
+                className="w-full p-2.5 bg-[#07090D] border border-white/[0.1] rounded-xl text-xs text-white focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={isActionSubmitting}
+                onClick={() => setApprovingDeposit(null)}
+                className="px-4 py-2 bg-white/[0.06] disabled:opacity-50 text-slate-300 rounded-xl text-xs"
+              >
+                Отмена
+              </button>
+              <button
+                type="button"
+                disabled={isActionSubmitting}
+                onClick={() => void handleConfirmApproveDeposit()}
+                className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-[#04120C] font-bold rounded-xl text-xs"
+              >
+                {isActionSubmitting ? 'Зачисление...' : 'Подтвердить и зачислить'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: Reject Deposit */}
+      {rejectingDeposit && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+          onClick={() => !isActionSubmitting && setRejectingDeposit(null)}
+        >
+          <div
+            className="w-full max-w-md surface-luxury rounded-2xl p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="font-display text-sm font-semibold text-white">
+              Отклонить депозит · {rejectingDeposit.id}
+            </h3>
+            <textarea
+              value={rejectDepositReasonInput}
+              onChange={(e) => setRejectDepositReasonInput(e.target.value)}
+              maxLength={390}
+              rows={3}
+              placeholder="Укажите причину отклонения депозита..."
+              className="w-full p-3 bg-[#07090D] border border-white/[0.1] rounded-xl text-xs text-white focus:outline-none focus:border-red-500"
+            />
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={isActionSubmitting}
+                onClick={() => setRejectingDeposit(null)}
+                className="px-4 py-2 bg-white/[0.06] disabled:opacity-50 text-slate-300 rounded-xl text-xs"
+              >
+                Отмена
+              </button>
+              <button
+                type="button"
+                disabled={isActionSubmitting}
+                onClick={() => void handleConfirmRejectDeposit()}
+                className="px-4 py-2 bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white font-bold rounded-xl text-xs"
+              >
+                {isActionSubmitting ? 'Отклонение...' : 'Отклонить депозит'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: Adjust Client Balance */}
+      {adjustingBalanceUser && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+          onClick={() => !isActionSubmitting && setAdjustingBalanceUser(null)}
+        >
+          <div
+            className="w-full max-w-md surface-luxury rounded-2xl p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="font-display text-sm font-semibold text-white">
+              Коррекция баланса · @{adjustingBalanceUser.login}
+            </h3>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs text-slate-300 mb-1">Валюта:</label>
+                <select
+                  value={adjCurrencyId}
+                  onChange={(e) => setAdjCurrencyId(e.target.value)}
+                  className="w-full py-2 px-3 bg-[#07090D] border border-white/[0.1] rounded-xl text-xs text-white focus:outline-none focus:border-emerald-500"
+                >
+                  {currencies.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.symbol} (сейчас: {adjustingBalanceUser.balances?.[c.id] || 0})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs text-slate-300 mb-1">Операция:</label>
+                <select
+                  value={adjMode}
+                  onChange={(e) => setAdjMode(e.target.value as 'add' | 'subtract' | 'set')}
+                  className="w-full py-2 px-3 bg-[#07090D] border border-white/[0.1] rounded-xl text-xs text-white focus:outline-none focus:border-emerald-500"
+                >
+                  <option value="add">Начислить (+)</option>
+                  <option value="subtract">Списать (-)</option>
+                  <option value="set">Установить (=)</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs text-slate-300 mb-1">
+                Сумма ({adjCurrencyId.toUpperCase()}):
+              </label>
+              <input
+                type="number"
+                step="any"
+                min="0"
+                value={adjAmountInput}
+                onChange={(e) => setAdjAmountInput(e.target.value)}
+                placeholder="100.00"
+                className="w-full p-2.5 bg-[#07090D] border border-white/[0.1] rounded-xl text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs text-slate-300 mb-1">Основание (для клиента):</label>
+              <input
+                type="text"
+                value={adjNoteInput}
+                onChange={(e) => setAdjNoteInput(e.target.value)}
+                maxLength={250}
+                className="w-full p-2.5 bg-[#07090D] border border-white/[0.1] rounded-xl text-xs text-white focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={isActionSubmitting}
+                onClick={() => setAdjustingBalanceUser(null)}
+                className="px-4 py-2 bg-white/[0.06] disabled:opacity-50 text-slate-300 rounded-xl text-xs"
+              >
+                Отмена
+              </button>
+              <button
+                type="button"
+                disabled={isActionSubmitting || !adjAmountInput.trim()}
+                onClick={() => void handleConfirmAdjustBalance()}
+                className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-[#04120C] font-bold rounded-xl text-xs"
+              >
+                {isActionSubmitting ? 'Сохранение...' : 'Применить баланс'}
               </button>
             </div>
           </div>

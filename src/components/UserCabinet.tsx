@@ -16,22 +16,27 @@ import {
   LogOut,
   ExternalLink,
   MessageSquare,
+  Bot,
 } from 'lucide-react';
 import { UserProfile, DepositTransaction, WithdrawalTransaction } from '../types/user';
-import { Currency } from '../types/crypto';
+import { Currency, ExchangeOrder } from '../types/crypto';
 import { CurrencyIcon } from './CurrencyIcon';
 import {
   subscribeUserDeposits,
   subscribeUserWithdrawals,
   createDeposit,
+  submitDepositForVerification,
   confirmDeposit,
   createWithdrawal,
   logoutUser,
   resolveDepositAddressForUser,
   submitDisputeReplacementAddress,
+  updateUserTelegramInfo,
 } from '../services/userService';
+import { subscribeUserOrders } from '../services/orderStorage';
 import { sendSupportMessage } from '../services/supportService';
-import { validateRecipientAddress } from '../utils/validators';
+import { notifyTelegramAdmin } from '../services/telegramNotifyService';
+import { validateRecipientAddress, formatCryptoAmount } from '../utils/validators';
 import {
   getExplorerTxUrl,
   getExplorerAddressUrl,
@@ -40,6 +45,17 @@ import {
   OnchainTxVerification,
 } from '../services/blockchainService';
 import { playSound } from '../services/soundService';
+
+const RF_BANKS = [
+  'Сбербанк',
+  'Т-Банк (Тинькофф)',
+  'Альфа-Банк',
+  'ВТБ',
+  'Озон Банк',
+  'Райффайзен',
+  'Газпромбанк',
+  'Другой банк РФ',
+];
 
 interface UserCabinetProps {
   user: UserProfile;
@@ -58,6 +74,7 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
   const [activeTab, setActiveTab] = useState<'overview' | 'deposit' | 'withdraw' | 'history'>('overview');
   const [deposits, setDeposits] = useState<DepositTransaction[]>([]);
   const [withdrawals, setWithdrawals] = useState<WithdrawalTransaction[]>([]);
+  const [orders, setOrders] = useState<ExchangeOrder[]>([]);
 
   // Deposit state
   const [depCurrencyId, setDepCurrencyId] = useState('usdt');
@@ -78,12 +95,18 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
   // Withdrawal state
   const [wthCurrencyId, setWthCurrencyId] = useState('usdt');
   const [wthNetworkId, setWthNetworkId] = useState('usdt-trc20');
+  const [wthBankName, setWthBankName] = useState('Сбербанк');
   const [wthAmount, setWthAmount] = useState('');
   const [wthTargetAddress, setWthTargetAddress] = useState('');
   const [wthMemo, setWthMemo] = useState('');
   const [wthError, setWthError] = useState<string | null>(null);
   const [wthSuccess, setWthSuccess] = useState<string | null>(null);
   const [isSubmittingWth, setIsSubmittingWth] = useState(false);
+
+  // Telegram ID link state
+  const [tgChatIdInput, setTgChatIdInput] = useState(user.telegramChatId || '');
+  const [isSavingTgChatId, setIsSavingTgChatId] = useState(false);
+  const [tgSaveMsg, setTgSaveMsg] = useState<string | null>(null);
 
   // Dispute Address Submission State
   const [isDisputeModalOpen, setIsDisputeModalOpen] = useState(false);
@@ -119,11 +142,20 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
   };
 
   useEffect(() => {
+    setTgChatIdInput(user.telegramChatId || '');
+  }, [user.telegramChatId]);
+
+  useEffect(() => {
     depositsHydratedRef.current = false;
     knownDepositStatusRef.current = {};
 
     const unsubDep = subscribeUserDeposits(user.id, (list) => {
       setDeposits(list);
+      setActiveDeposit((prev) => {
+        if (!prev) return prev;
+        const fresh = list.find((d) => d.id === prev.id);
+        return fresh || prev;
+      });
       if (!depositsHydratedRef.current) {
         const map: Record<string, string> = {};
         list.forEach((d) => {
@@ -150,9 +182,11 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
       }
     });
     const unsubWth = subscribeUserWithdrawals(user.id, setWithdrawals);
+    const unsubOrd = subscribeUserOrders(user.id, setOrders, () => {});
     return () => {
       unsubDep();
       unsubWth();
+      unsubOrd();
     };
   }, [user.id]);
 
@@ -216,13 +250,19 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
 
   // Request personal deposit wallet directly from operator in Live Support Chat
   const handleRequestPersonalWallet = async () => {
+    const reqText = `Здравствуйте! Прошу выдать персональный адрес кошелька для пополнения: ${selectedDepCurrency.symbol} (${selectedDepNetwork.name}) для кабинета ${user.clientCode || user.id}.`;
     try {
       await sendSupportMessage({
         userId: user.id,
         userLogin: user.login,
         userName: user.name,
         sender: 'user',
-        text: `Здравствуйте! Прошу выдать персональный адрес кошелька для пополнения: ${selectedDepCurrency.symbol} (${selectedDepNetwork.name}) для кабинета ${user.clientCode || user.id}.`,
+        text: reqText,
+      });
+      void notifyTelegramAdmin('support_message', {
+        userLogin: user.login,
+        clientCode: user.clientCode || user.id,
+        text: reqText,
       });
     } catch (err) {
       console.error('Failed to send personal wallet request:', err);
@@ -293,19 +333,55 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
     }
   };
 
-  // Confirm deposit when user clicks "Средства отправлены"
+  // Submit deposit for operator verification when user clicks "Средства отправлены"
   const handleFundsSent = async () => {
     if (!activeDeposit || isSubmittingFundsSent) return;
     setIsSubmittingFundsSent(true);
     try {
       localConfirmAtRef.current = Date.now();
-      const confirmed = await confirmDeposit(activeDeposit.id);
-      if (confirmed) {
+      const updated = await submitDepositForVerification(
+        activeDeposit.id,
+        inputTxHash.trim() || undefined
+      );
+      if (updated) {
         playSound('outgoing');
-        setActiveDeposit(confirmed);
+        setActiveDeposit(updated);
+        void notifyTelegramAdmin('deposit_submitted', {
+          depositId: updated.id,
+          userLogin: user.login,
+          clientCode: user.clientCode || user.id,
+          amount: updated.amount,
+          currencyId: updated.currencyId,
+          currencySymbol: selectedDepCurrency.symbol,
+          networkId: updated.networkId,
+          networkName: selectedDepNetwork.name,
+          txHash: updated.txHash,
+        });
       }
     } finally {
       setIsSubmittingFundsSent(false);
+    }
+  };
+
+  // Save Telegram Chat ID manually (when opened in web browser)
+  const handleSaveTelegramChatId = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSavingTgChatId) return;
+    setIsSavingTgChatId(true);
+    setTgSaveMsg(null);
+    try {
+      const cleanId = tgChatIdInput.trim();
+      await updateUserTelegramInfo({
+        userId: user.id,
+        telegramChatId: cleanId,
+      });
+      setTgSaveMsg(
+        cleanId
+          ? 'Telegram Chat ID сохранён для получения статусов операций.'
+          : 'Привязка Telegram Chat ID очищена.'
+      );
+    } finally {
+      setIsSavingTgChatId(false);
     }
   };
 
@@ -329,10 +405,12 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
 
     setIsSubmittingWth(true);
     try {
+      const chosenBank = selectedWthCurrency.id === 'rub' ? wthBankName : undefined;
       const res = await createWithdrawal({
         userId: user.id,
         currencyId: selectedWthCurrency.id,
         networkId: selectedWthNetwork.id,
+        bankName: chosenBank,
         amount: amountNum,
         fee: selectedWthNetwork.withdrawalFee,
         targetAddress: wthTargetAddress.trim(),
@@ -343,6 +421,20 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
         setWthError(res.error || 'Ошибка при создании заявки на вывод');
       } else {
         playSound('outgoing');
+        if (res.withdrawal) {
+          void notifyTelegramAdmin('withdrawal_created', {
+            withdrawalId: res.withdrawal.id,
+            userLogin: user.login,
+            clientCode: user.clientCode || user.id,
+            amount: res.withdrawal.amount,
+            currencyId: res.withdrawal.currencyId,
+            currencySymbol: selectedWthCurrency.symbol,
+            networkId: res.withdrawal.networkId,
+            networkName: selectedWthNetwork.name,
+            bankName: chosenBank,
+            targetAddress: res.withdrawal.targetAddress,
+          });
+        }
         setWthSuccess(`Заявка на вывод ${res.withdrawal?.id} успешно создана и передана на обработку`);
         setWthAmount('');
         setWthTargetAddress('');
@@ -370,6 +462,12 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
 
       if (res.success) {
         playSound('outgoing');
+        void notifyTelegramAdmin('dispute_address', {
+          withdrawalId: disputeTargetWithdrawal.id,
+          userLogin: user.login,
+          newAddress: replacementAddr.trim(),
+          comment: replacementComment.trim() || undefined,
+        });
         setDisputeSuccessMsg(`Новый адрес (${replacementAddr.trim()}) передан в финансовый отдел для проведения ручной выплаты.`);
         setTimeout(() => {
           setIsDisputeModalOpen(false);
@@ -593,7 +691,7 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
           }`}
         >
           <Clock className="w-4 h-4" />
-          <span>История операций ({deposits.length + withdrawals.length})</span>
+          <span>История операций ({deposits.length + withdrawals.length + orders.length})</span>
         </button>
       </div>
 
@@ -660,6 +758,45 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
               );
             })}
           </div>
+
+          {/* Telegram Bot Notifications Card */}
+          <form
+            onSubmit={handleSaveTelegramChatId}
+            className="bg-[#0D1118] border border-slate-800 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+          >
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                <Bot className="w-4 h-4 text-cyan-400" />
+                <span>Уведомления в Telegram Бота</span>
+                {user.telegramChatId ? (
+                  <span className="text-[11px] font-normal text-emerald-400">· Подключено</span>
+                ) : (
+                  <span className="text-[11px] font-normal text-slate-400">· Не привязано</span>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-400 leading-relaxed max-w-xl">
+                При открытии через Telegram Mini App ваш ID привязывается автоматически. Если вы зашли через браузер — укажите свой Telegram Chat ID, чтобы получать статусы депозитов, выводов и ответы оператора в Telegram.
+              </p>
+              {tgSaveMsg && <p className="text-[11px] text-emerald-400">{tgSaveMsg}</p>}
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
+              <input
+                type="text"
+                value={tgChatIdInput}
+                onChange={(e) => setTgChatIdInput(e.target.value)}
+                placeholder="Ваш Telegram Chat ID"
+                className="flex-1 sm:w-44 px-3 py-2 bg-[#07090D] border border-white/[0.1] rounded-xl text-xs font-mono text-white focus:outline-none focus:border-cyan-500"
+              />
+              <button
+                type="submit"
+                disabled={isSavingTgChatId}
+                className="px-4 py-2 bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.12] rounded-xl text-xs font-medium text-white transition-colors whitespace-nowrap"
+              >
+                {isSavingTgChatId ? 'Сохранение...' : 'Сохранить'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
@@ -806,10 +943,20 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
                   className={`text-xs font-semibold px-2 py-0.5 rounded-md ${
                     activeDeposit.status === 'confirmed'
                       ? 'bg-emerald-500/20 text-emerald-400'
+                      : activeDeposit.status === 'awaiting_verification'
+                      ? 'bg-cyan-500/20 text-cyan-300'
+                      : activeDeposit.status === 'rejected'
+                      ? 'bg-red-500/20 text-red-400'
                       : 'bg-amber-500/20 text-amber-300'
                   }`}
                 >
-                  {activeDeposit.status === 'confirmed' ? 'Зачислено' : 'Ожидание депозита'}
+                  {activeDeposit.status === 'confirmed'
+                    ? 'Зачислено'
+                    : activeDeposit.status === 'awaiting_verification'
+                    ? 'На проверке у оператора'
+                    : activeDeposit.status === 'rejected'
+                    ? 'Отклонён'
+                    : 'Ожидание депозита'}
                 </span>
               </div>
 
@@ -991,6 +1138,33 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
                     </div>
                   )}
 
+                  {/* Awaiting Admin Verification Notice */}
+                  {activeDeposit.status === 'awaiting_verification' && (
+                    <div className="p-4 bg-cyan-950/40 border border-cyan-800/60 rounded-xl text-xs text-cyan-200 space-y-1.5">
+                      <div className="flex items-center gap-2 font-bold text-cyan-100">
+                        <Clock className="w-4 h-4 text-cyan-400 shrink-0" />
+                        <span>Заявка передана оператору — ожидает проверки зачисления</span>
+                      </div>
+                      <p className="text-[11px] text-cyan-300/85 leading-relaxed">
+                        Уведомление об оплате отправлено дежурному оператору. Баланс {activeDeposit.amount}{' '}
+                        {selectedDepCurrency.symbol} будет зачислен сразу после проверки поступления средств.
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Rejected Deposit Notice */}
+                  {activeDeposit.status === 'rejected' && (
+                    <div className="p-4 bg-red-950/40 border border-red-800/60 rounded-xl text-xs text-red-200 space-y-1">
+                      <div className="flex items-center gap-2 font-bold text-red-100">
+                        <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+                        <span>Заявка на пополнение отклонена</span>
+                      </div>
+                      <p className="text-[11px] text-red-300/90">
+                        Причина: {activeDeposit.rejectionReason || 'Поступление не подтверждено оператором.'}
+                      </p>
+                    </div>
+                  )}
+
                   {/* Confirmed Notice */}
                   {activeDeposit.status === 'confirmed' && (
                     <div className="p-4 bg-emerald-950/40 border border-emerald-800/60 rounded-xl text-xs text-emerald-300 space-y-1">
@@ -1001,6 +1175,11 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
                       <p className="text-[11px] opacity-90">
                         Средства {activeDeposit.amount} {selectedDepCurrency.symbol} зачислены на баланс вашего кабинета.
                       </p>
+                      {activeDeposit.adminNote && (
+                        <p className="text-[11px] text-emerald-200/90">
+                          Комментарий оператора: {activeDeposit.adminNote}
+                        </p>
+                      )}
                       {activeDeposit.txHash && (
                         <div className="pt-1 flex items-center gap-2">
                           <span className="text-[10px] text-slate-400 font-mono">TXID:</span>
@@ -1121,6 +1300,25 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
               />
             </div>
 
+            {selectedWthCurrency.id === 'rub' && (
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                  Банк получателя / СБП:
+                </label>
+                <select
+                  value={wthBankName}
+                  onChange={(e) => setWthBankName(e.target.value)}
+                  className="w-full py-2.5 px-3 bg-slate-900 border border-slate-700/80 rounded-xl text-base sm:text-sm text-white focus:outline-none focus:border-emerald-500"
+                >
+                  {RF_BANKS.map((bank) => (
+                    <option key={bank} value={bank}>
+                      {bank}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1.5">
                 {selectedWthCurrency.type === 'fiat'
@@ -1202,12 +1400,45 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
           </div>
 
           <div className="space-y-3">
-            {deposits.length === 0 && withdrawals.length === 0 ? (
+            {deposits.length === 0 && withdrawals.length === 0 && orders.length === 0 ? (
               <div className="py-12 text-center text-xs text-slate-500">
                 Операций по аккаунту пока нет.
               </div>
             ) : (
               <>
+                {/* Exchange Orders */}
+                {orders.map((ord) => (
+                  <div
+                    key={ord.id}
+                    className="p-4 bg-slate-900/80 border border-slate-800 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-mono font-bold text-white">{ord.id}</span>
+                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-cyan-500/15 text-cyan-300 uppercase">
+                          Обмен · {ord.status}
+                        </span>
+                        <span className="text-[11px] text-slate-500 font-mono">
+                          {new Date(ord.createdAt).toLocaleString('ru-RU')}
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-300">
+                        <strong className="font-mono text-white">
+                          {formatCryptoAmount(ord.fromAmount)} {ord.fromCurrencyId.toUpperCase()}
+                        </strong>{' '}
+                        →{' '}
+                        <strong className="font-mono text-emerald-400">
+                          {formatCryptoAmount(ord.toAmount)} {ord.toCurrencyId.toUpperCase()}
+                        </strong>{' '}
+                        <span className="text-slate-400">
+                          на {ord.recipientBankName ? `${ord.recipientBankName} · ` : ''}
+                          <span className="font-mono text-[11px]">{ord.recipientAddress}</span>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+
                 {/* Withdrawals */}
                 {withdrawals.map((w) => (
                   <div
@@ -1251,6 +1482,7 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
 
                       <div className="text-xs text-slate-300">
                         Вывод: <strong className="font-mono text-red-400">-{w.amount} {w.currencyId.toUpperCase()}</strong>{' '}
+                        {w.bankName && <span className="text-[#E2C98F]">({w.bankName}) </span>}
                         {w.originalTargetAddress ? (
                           <>
                             на новый адрес <span className="font-mono text-[11px] text-emerald-300">{w.targetAddress}</span>{' '}
@@ -1311,19 +1543,41 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
                     key={d.id}
                     className="p-4 bg-slate-900/80 border border-slate-800 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
-                    <div>
-                      <div className="flex items-center gap-2">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="text-xs font-mono font-bold text-white">{d.id}</span>
-                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-400">
-                          {d.status === 'confirmed' ? 'Зачислено' : 'Ожидание'}
+                        <span
+                          className={`text-[10px] font-semibold px-2 py-0.5 rounded-md ${
+                            d.status === 'confirmed'
+                              ? 'bg-emerald-500/20 text-emerald-400'
+                              : d.status === 'awaiting_verification'
+                              ? 'bg-cyan-500/20 text-cyan-300'
+                              : d.status === 'rejected'
+                              ? 'bg-red-500/20 text-red-400'
+                              : 'bg-amber-500/20 text-amber-300'
+                          }`}
+                        >
+                          {d.status === 'confirmed'
+                            ? 'Зачислено'
+                            : d.status === 'awaiting_verification'
+                            ? 'На проверке'
+                            : d.status === 'rejected'
+                            ? 'Отклонён'
+                            : 'Ожидание'}
                         </span>
                         <span className="text-[11px] text-slate-500 font-mono">
                           {new Date(d.createdAt).toLocaleString('ru-RU')}
                         </span>
                       </div>
-                      <div className="text-xs text-slate-300 mt-1">
+                      <div className="text-xs text-slate-300">
                         Депозит: <strong className="font-mono text-emerald-400">+{d.amount} {d.currencyId.toUpperCase()}</strong>
                       </div>
+                      {d.rejectionReason && (
+                        <p className="text-[11px] text-red-400">Причина: {d.rejectionReason}</p>
+                      )}
+                      {d.adminNote && (
+                        <p className="text-[11px] text-emerald-400">{d.adminNote}</p>
+                      )}
                     </div>
 
                     <div className="text-right shrink-0">

@@ -51,7 +51,7 @@ service cloud.firestore {
           'id', 'clientCode', 'login', 'name', 'email', 'role',
           'verificationLevel', 'withdrawalsFrozen', 'freezeReason', 'frozenAt',
           'disputeOpen', 'disputeReason', 'disputeOpenedAt', 'disputedWithdrawalId',
-          'telegramUsername', 'balances', 'customDepositWallets', 'customDepositMemos',
+          'telegramUsername', 'telegramChatId', 'balances', 'customDepositWallets', 'customDepositMemos',
           'acceptedTermsAt', 'registeredAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
@@ -70,6 +70,7 @@ service cloud.firestore {
         (!('disputeOpenedAt' in data) || data.disputeOpenedAt is number) &&
         (!('disputedWithdrawalId' in data) || (data.disputedWithdrawalId is string && data.disputedWithdrawalId.size() <= 64)) &&
         (!('telegramUsername' in data) || (data.telegramUsername is string && data.telegramUsername.size() <= 64)) &&
+        (!('telegramChatId' in data) || (data.telegramChatId is string && data.telegramChatId.size() <= 32)) &&
         (!('customDepositWallets' in data) || (data.customDepositWallets is map && data.customDepositWallets.size() <= 25)) &&
         (!('customDepositMemos' in data) || (data.customDepositMemos is map && data.customDepositMemos.size() <= 25)) &&
         (!('acceptedTermsAt' in data) || data.acceptedTermsAt is number) &&
@@ -83,7 +84,8 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'userId', 'currencyId', 'networkId', 'amount', 'depositAddress',
-          'depositMemo', 'txHash', 'status', 'createdAt', 'confirmedAt'
+          'depositMemo', 'txHash', 'status', 'submittedAt', 'adminNote', 'rejectionReason',
+          'createdAt', 'confirmedAt'
         ]) &&
         isValidId(data.id) &&
         isValidId(data.userId) &&
@@ -93,7 +95,10 @@ service cloud.firestore {
         data.depositAddress is string && data.depositAddress.size() >= 4 && data.depositAddress.size() <= 200 &&
         (!('depositMemo' in data) || (data.depositMemo is string && data.depositMemo.size() <= 100)) &&
         (!('txHash' in data) || (data.txHash is string && data.txHash.size() <= 200)) &&
-        data.status in ['pending', 'confirmed', 'rejected'] &&
+        (!('submittedAt' in data) || data.submittedAt is number) &&
+        (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 400)) &&
+        (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 400)) &&
+        data.status in ['pending', 'awaiting_verification', 'confirmed', 'rejected'] &&
         data.createdAt is timestamp &&
         (!('confirmedAt' in data) || data.confirmedAt is timestamp);
     }
@@ -104,7 +109,7 @@ service cloud.firestore {
           'receiveAmount', 'targetAddress', 'status', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'userId', 'currencyId', 'networkId', 'amount', 'fee', 'receiveAmount',
+          'id', 'userId', 'currencyId', 'networkId', 'bankName', 'amount', 'fee', 'receiveAmount',
           'targetAddress', 'originalTargetAddress', 'memo', 'status', 'freezeReason',
           'disputeResolutionNote', 'providedReplacementAddress', 'providedReplacementMemo',
           'clientDisputeComment', 'replacementSubmittedAt', 'resolvedByAdmin',
@@ -114,6 +119,7 @@ service cloud.firestore {
         isValidId(data.userId) &&
         data.currencyId is string && data.currencyId.size() >= 1 && data.currencyId.size() <= 32 &&
         data.networkId is string && data.networkId.size() >= 1 && data.networkId.size() <= 48 &&
+        (!('bankName' in data) || (data.bankName is string && data.bankName.size() <= 64)) &&
         data.amount is number && data.amount > 0 &&
         data.fee is number && data.fee >= 0 &&
         data.receiveAmount is number && data.receiveAmount > 0 &&
@@ -144,7 +150,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'userId', 'fromCurrencyId', 'toCurrencyId', 'fromNetworkId', 'toNetworkId',
           'fromAmount', 'toAmount', 'exchangeRate', 'networkFee', 'serviceFeePercent', 'rateMode',
-          'depositAddress', 'depositMemo', 'recipientAddress', 'recipientMemo',
+          'depositAddress', 'depositMemo', 'recipientAddress', 'recipientBankName', 'recipientMemo',
           'contactEmail', 'status', 'currentConfirmations', 'requiredConfirmations',
           'depositTxHash', 'payoutTxHash', 'expiresAt', 'createdAt', 'updatedAt'
         ]) &&
@@ -163,6 +169,7 @@ service cloud.firestore {
         data.depositAddress is string && data.depositAddress.size() <= 200 &&
         (!('depositMemo' in data) || (data.depositMemo is string && data.depositMemo.size() <= 100)) &&
         data.recipientAddress is string && data.recipientAddress.size() <= 200 &&
+        (!('recipientBankName' in data) || (data.recipientBankName is string && data.recipientBankName.size() <= 64)) &&
         (!('recipientMemo' in data) || (data.recipientMemo is string && data.recipientMemo.size() <= 100)) &&
         (!('contactEmail' in data) || (data.contactEmail is string && data.contactEmail.size() <= 120)) &&
         data.status in ['waiting_deposit', 'detected', 'confirming', 'exchanging', 'sending', 'completed', 'expired', 'cancelled'] &&
@@ -216,6 +223,20 @@ service cloud.firestore {
         data.btcAddress is string && data.btcAddress.size() <= 150 &&
         data.tonAddress is string && data.tonAddress.size() <= 150 &&
         data.solAddress is string && data.solAddress.size() <= 150 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidExchangeSettings(data) {
+      return data.keys().hasAll([
+          'serviceFeePercent', 'fixedRateSpreadPercent', 'isExchangePaused', 'minUsdAmount', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'serviceFeePercent', 'fixedRateSpreadPercent', 'isExchangePaused', 'minUsdAmount', 'updatedAt'
+        ]) &&
+        data.serviceFeePercent is number && data.serviceFeePercent >= 0 && data.serviceFeePercent <= 15 &&
+        data.fixedRateSpreadPercent is number && data.fixedRateSpreadPercent >= 0 && data.fixedRateSpreadPercent <= 15 &&
+        data.isExchangePaused is bool &&
+        data.minUsdAmount is number && data.minUsdAmount >= 1 && data.minUsdAmount <= 10000 &&
         data.updatedAt is timestamp;
     }
 
@@ -280,11 +301,17 @@ service cloud.firestore {
       allow list, create, update, delete: if isAdmin();
     }
 
-    // Global gateway wallet configuration (no PII)
+    // Global gateway wallet configuration & exchange settings (no PII)
     match /config/{docId} {
       allow get: if isValidId(docId);
       allow list: if isAdmin();
-      allow create, update: if isValidId(docId) && isAdmin() && isValidMasterWallets(incoming()) && incoming().updatedAt == request.time;
+      allow create, update: if isValidId(docId) &&
+        isAdmin() &&
+        incoming().updatedAt == request.time &&
+        (
+          (docId == 'settings' && isValidExchangeSettings(incoming())) ||
+          (docId != 'settings' && isValidMasterWallets(incoming()))
+        );
     }
 
     // Public exchange catalog additions/overrides managed strictly by Admin
@@ -351,7 +378,9 @@ service cloud.firestore {
             isOwner(userId) &&
             incoming().role == existing().role &&
             incoming().withdrawalsFrozen == existing().withdrawalsFrozen &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['balances', 'disputeOpen', 'disputeReason', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'balances', 'disputeOpen', 'disputeReason', 'telegramUsername', 'telegramChatId', 'updatedAt'
+            ])
           )
         );
     }
@@ -379,7 +408,17 @@ service cloud.firestore {
           (
             existing().userId == request.auth.uid &&
             existing().status == 'pending' &&
+            incoming().status == 'awaiting_verification' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'txHash', 'submittedAt'])
+          ) ||
+          (
+            existing().userId == request.auth.uid &&
+            (existing().status == 'pending' || existing().status == 'awaiting_verification') &&
             incoming().status == 'confirmed' &&
+            'txHash' in incoming() &&
+            incoming().txHash is string &&
+            incoming().txHash.size() >= 24 &&
+            incoming().txHash.size() <= 128 &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'txHash', 'confirmedAt'])
           )
         );

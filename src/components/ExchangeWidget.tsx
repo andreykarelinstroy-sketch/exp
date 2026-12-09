@@ -19,6 +19,17 @@ import { hapticFeedback } from '../services/telegramWebApp';
 import { resolveDepositAddressForUser } from '../services/userService';
 import { getMasterAddressForNetwork } from '../services/blockchainService';
 
+const RF_BANKS = [
+  'Сбербанк',
+  'Т-Банк (Тинькофф)',
+  'Альфа-Банк',
+  'ВТБ',
+  'Озон Банк',
+  'Райффайзен',
+  'Газпромбанк',
+  'Другой банк РФ',
+];
+
 interface ExchangeWidgetProps {
   currencies: Currency[];
   onOrderCreated: (order: ExchangeOrder) => void;
@@ -63,6 +74,7 @@ export const ExchangeWidget: React.FC<ExchangeWidgetProps> = ({
   const [rateMode, setRateMode] = useState<RateMode>('float');
 
   const [recipientAddress, setRecipientAddress] = useState('');
+  const [recipientBankName, setRecipientBankName] = useState('Сбербанк');
   const [recipientMemo, setRecipientMemo] = useState('');
   const [contactEmail, setContactEmail] = useState('');
   const [termsAccepted, setTermsAccepted] = useState(true);
@@ -181,6 +193,7 @@ export const ExchangeWidget: React.FC<ExchangeWidgetProps> = ({
       depositAddress: depositAddr,
       depositMemo: fromNetwork.requiresMemo ? Math.floor(100000 + Math.random() * 900000).toString() : undefined,
       recipientAddress: recipientAddress.trim(),
+      recipientBankName: toCurrency.id === 'rub' ? recipientBankName : undefined,
       recipientMemo: recipientMemo.trim() || undefined,
       contactEmail: contactEmail.trim() || currentUser?.email || undefined,
       userId: currentUser?.id,
@@ -385,6 +398,25 @@ export const ExchangeWidget: React.FC<ExchangeWidgetProps> = ({
 
           {/* Recipient Inputs */}
           <div className="space-y-3 pt-1">
+            {toCurrency.id === 'rub' && (
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                  Банк получателя / СБП <span className="text-emerald-400 ml-1">*</span>
+                </label>
+                <select
+                  value={recipientBankName}
+                  onChange={(e) => setRecipientBankName(e.target.value)}
+                  className="w-full px-3.5 py-2.5 bg-[#07090D] border border-white/[0.09] rounded-xl text-base sm:text-sm text-white focus:outline-none focus:border-emerald-500"
+                >
+                  {RF_BANKS.map((bank) => (
+                    <option key={bank} value={bank}>
+                      {bank}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1.5">
                 {toCurrency.type === 'fiat'

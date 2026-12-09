@@ -52,6 +52,7 @@ function mapUserDoc(raw: Record<string, unknown>): UserProfile {
     disputeOpenedAt: typeof raw.disputeOpenedAt === 'number' ? raw.disputeOpenedAt : undefined,
     disputedWithdrawalId: raw.disputedWithdrawalId ? String(raw.disputedWithdrawalId) : undefined,
     telegramUsername: raw.telegramUsername ? String(raw.telegramUsername) : undefined,
+    telegramChatId: raw.telegramChatId ? String(raw.telegramChatId) : undefined,
     balances: (raw.balances as Record<string, number>) || { usdt: 0, btc: 0, eth: 0, ton: 0, rub: 0 },
     customDepositWallets: (raw.customDepositWallets as Record<string, string>) || {},
     customDepositMemos: (raw.customDepositMemos as Record<string, string>) || {},
@@ -71,6 +72,9 @@ function mapDepositDoc(raw: Record<string, unknown>): DepositTransaction {
     depositMemo: raw.depositMemo ? String(raw.depositMemo) : undefined,
     txHash: raw.txHash ? String(raw.txHash) : undefined,
     status: (raw.status as DepositTransaction['status']) || 'pending',
+    submittedAt: typeof raw.submittedAt === 'number' ? raw.submittedAt : undefined,
+    adminNote: raw.adminNote ? String(raw.adminNote) : undefined,
+    rejectionReason: raw.rejectionReason ? String(raw.rejectionReason) : undefined,
     createdAt: tsToMillis(raw.createdAt),
     confirmedAt: raw.confirmedAt ? tsToMillis(raw.confirmedAt) : undefined,
   };
@@ -82,6 +86,7 @@ function mapWithdrawalDoc(raw: Record<string, unknown>): WithdrawalTransaction {
     userId: String(raw.userId || ''),
     currencyId: String(raw.currencyId || ''),
     networkId: String(raw.networkId || ''),
+    bankName: raw.bankName ? String(raw.bankName) : undefined,
     amount: Number(raw.amount || 0),
     fee: Number(raw.fee || 0),
     receiveAmount: Number(raw.receiveAmount || 0),
@@ -129,15 +134,27 @@ export async function createCloudUserProfile(params: {
   login: string;
   acceptedTerms: boolean;
   verificationLevel?: 'standard' | 'verified';
+  telegramUsername?: string;
+  telegramChatId?: string;
 }): Promise<UserProfile> {
-  const { firebaseUser, login, acceptedTerms, verificationLevel = 'standard' } = params;
+  const {
+    firebaseUser,
+    login,
+    acceptedTerms,
+    verificationLevel = 'standard',
+    telegramUsername,
+    telegramChatId,
+  } = params;
   const cleanLogin = login.trim();
   const clientCode = makeClientCode();
   const now = Date.now();
   const email = firebaseUser.email || `${cleanLogin.toLowerCase()}@kryptonex.app`;
   const displayName = firebaseUser.displayName || cleanLogin;
 
-  const docData = {
+  const cleanTgUsername = telegramUsername?.trim().slice(0, 64) || undefined;
+  const cleanTgChatId = telegramChatId?.trim().slice(0, 32) || undefined;
+
+  const docData = stripUndefined({
     id: firebaseUser.uid,
     clientCode,
     login: cleanLogin,
@@ -147,6 +164,8 @@ export async function createCloudUserProfile(params: {
     verificationLevel,
     withdrawalsFrozen: false,
     disputeOpen: false,
+    telegramUsername: cleanTgUsername,
+    telegramChatId: cleanTgChatId,
     balances: {
       usdt: 0,
       btc: 0,
@@ -159,16 +178,59 @@ export async function createCloudUserProfile(params: {
     acceptedTermsAt: acceptedTerms ? now : now,
     registeredAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
-  };
+  });
 
   try {
     await setDoc(doc(db, 'users', firebaseUser.uid), docData);
     return {
-      ...docData,
+      id: firebaseUser.uid,
+      clientCode,
+      login: cleanLogin,
+      name: displayName,
+      email,
+      role: 'user',
+      verificationLevel,
+      withdrawalsFrozen: false,
+      disputeOpen: false,
+      telegramUsername: cleanTgUsername,
+      telegramChatId: cleanTgChatId,
+      balances: {
+        usdt: 0,
+        btc: 0,
+        eth: 0,
+        ton: 0,
+        rub: 0,
+      },
+      customDepositWallets: {},
+      customDepositMemos: {},
+      acceptedTermsAt: now,
       registeredAt: now,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `users/${firebaseUser.uid}`);
+  }
+}
+
+export async function updateUserTelegramInfo(params: {
+  userId: string;
+  telegramChatId?: string;
+  telegramUsername?: string;
+}): Promise<void> {
+  const updates: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+  if (params.telegramChatId !== undefined) {
+    const cleanId = params.telegramChatId.trim().slice(0, 32);
+    updates.telegramChatId = cleanId ? cleanId : deleteField();
+  }
+  if (params.telegramUsername !== undefined) {
+    const cleanUser = params.telegramUsername.trim().slice(0, 64);
+    updates.telegramUsername = cleanUser ? cleanUser : deleteField();
+  }
+  try {
+    await updateDoc(doc(db, 'users', params.userId), updates);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${params.userId}`);
   }
 }
 
@@ -208,6 +270,8 @@ export async function registerUserWithCredentials(params: {
   password: string;
   confirmPassword: string;
   acceptedTerms: boolean;
+  telegramUsername?: string;
+  telegramChatId?: string;
 }): Promise<{ success: boolean; user?: UserProfile; error?: string }> {
   const cleanLogin = params.login.trim();
 
@@ -217,7 +281,7 @@ export async function registerUserWithCredentials(params: {
   if (!/^[a-zA-Z0-9._-]+$/.test(cleanLogin)) {
     return {
       success: false,
-      error: 'Логин может содержать только латинские буквы, цифры и символы . _ -',
+      error: 'Логин может содержать только латинские буквы, цифры, точку или дефис . _ -',
     };
   }
   if (params.password.length < 6) {
@@ -239,6 +303,8 @@ export async function registerUserWithCredentials(params: {
       login: cleanLogin,
       acceptedTerms: params.acceptedTerms,
       verificationLevel: 'standard',
+      telegramUsername: params.telegramUsername,
+      telegramChatId: params.telegramChatId,
     });
     return { success: true, user: profile };
   } catch (err: unknown) {
@@ -584,9 +650,9 @@ export async function createDeposit(
   }
 }
 
-export async function confirmDeposit(
+export async function submitDepositForVerification(
   depositId: string,
-  customTxHash?: string
+  txHash?: string
 ): Promise<DepositTransaction | null> {
   const depPath = `deposits/${depositId}`;
   try {
@@ -594,13 +660,48 @@ export async function confirmDeposit(
     if (!depSnap.exists()) return null;
 
     const dep = mapDepositDoc(depSnap.data());
-    if (dep.status === 'confirmed') return dep;
+    if (dep.status === 'confirmed' || dep.status === 'rejected') return dep;
 
-    const txHash = customTxHash || generateTxHash(dep.networkId);
+    const submittedAt = Date.now();
+    const cleanTx = txHash?.trim() || undefined;
+    const payload = stripUndefined({
+      status: 'awaiting_verification' as const,
+      txHash: cleanTx,
+      submittedAt,
+    });
+
+    await updateDoc(doc(db, 'deposits', depositId), payload);
+
+    return {
+      ...dep,
+      status: 'awaiting_verification',
+      txHash: cleanTx || dep.txHash,
+      submittedAt,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, depPath);
+  }
+}
+
+export async function confirmDeposit(
+  depositId: string,
+  verifiedTxHash: string
+): Promise<DepositTransaction | null> {
+  const depPath = `deposits/${depositId}`;
+  const cleanHash = verifiedTxHash.trim();
+  if (cleanHash.length < 24) {
+    throw new Error('Для автоматического подтверждения требуется подтверждённый хэш транзакции (TXID)');
+  }
+  try {
+    const depSnap = await getDoc(doc(db, 'deposits', depositId));
+    if (!depSnap.exists()) return null;
+
+    const dep = mapDepositDoc(depSnap.data());
+    if (dep.status === 'confirmed') return dep;
 
     await updateDoc(doc(db, 'deposits', depositId), {
       status: 'confirmed',
-      txHash,
+      txHash: cleanHash,
       confirmedAt: serverTimestamp(),
     });
 
@@ -609,7 +710,7 @@ export async function confirmDeposit(
       const user = mapUserDoc(userSnap.data());
       const nextBalances = {
         ...user.balances,
-        [dep.currencyId]: (user.balances[dep.currencyId] || 0) + dep.amount,
+        [dep.currencyId]: Number(user.balances[dep.currencyId] || 0) + dep.amount,
       };
       await updateDoc(doc(db, 'users', dep.userId), {
         balances: nextBalances,
@@ -620,11 +721,165 @@ export async function confirmDeposit(
     return {
       ...dep,
       status: 'confirmed',
-      txHash,
+      txHash: cleanHash,
       confirmedAt: Date.now(),
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, depPath);
+  }
+}
+
+export async function adminApproveDeposit(
+  depositId: string,
+  adminNote?: string,
+  customTxHash?: string
+): Promise<{ success: boolean; deposit?: DepositTransaction; error?: string }> {
+  const depPath = `deposits/${depositId}`;
+  try {
+    const depSnap = await getDoc(doc(db, 'deposits', depositId));
+    if (!depSnap.exists()) {
+      return { success: false, error: 'Заявка на депозит не найдена' };
+    }
+    const dep = mapDepositDoc(depSnap.data());
+    if (dep.status === 'confirmed') {
+      return { success: false, error: 'Этот депозит уже был зачислен ранее' };
+    }
+    if (dep.status === 'rejected') {
+      return { success: false, error: 'Этот депозит уже был отклонён' };
+    }
+
+    const finalHash = customTxHash?.trim() || dep.txHash || generateTxHash(dep.networkId);
+    const safeNote = adminNote?.trim().slice(0, 390) || undefined;
+
+    await updateDoc(
+      doc(db, 'deposits', depositId),
+      stripUndefined({
+        status: 'confirmed' as const,
+        txHash: finalHash,
+        adminNote: safeNote,
+        confirmedAt: serverTimestamp(),
+      })
+    );
+
+    const userSnap = await getDoc(doc(db, 'users', dep.userId));
+    if (userSnap.exists()) {
+      const user = mapUserDoc(userSnap.data());
+      const nextBalances = {
+        ...user.balances,
+        [dep.currencyId]: Number(user.balances[dep.currencyId] || 0) + dep.amount,
+      };
+      await updateDoc(doc(db, 'users', dep.userId), {
+        balances: nextBalances,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    return {
+      success: true,
+      deposit: {
+        ...dep,
+        status: 'confirmed',
+        txHash: finalHash,
+        adminNote: safeNote,
+        confirmedAt: Date.now(),
+      },
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, depPath);
+  }
+}
+
+export async function adminRejectDeposit(
+  depositId: string,
+  reason: string
+): Promise<{ success: boolean; deposit?: DepositTransaction; error?: string }> {
+  const depPath = `deposits/${depositId}`;
+  const safeReason = reason.trim().slice(0, 390) || 'Поступление средств не подтверждено оператором';
+  try {
+    const depSnap = await getDoc(doc(db, 'deposits', depositId));
+    if (!depSnap.exists()) {
+      return { success: false, error: 'Заявка на депозит не найдена' };
+    }
+    const dep = mapDepositDoc(depSnap.data());
+    if (dep.status === 'confirmed') {
+      return { success: false, error: 'Нельзя отклонить уже зачисленный депозит' };
+    }
+    if (dep.status === 'rejected') {
+      return { success: false, error: 'Депозит уже был отклонён ранее' };
+    }
+
+    await updateDoc(doc(db, 'deposits', depositId), {
+      status: 'rejected',
+      rejectionReason: safeReason,
+    });
+
+    return {
+      success: true,
+      deposit: {
+        ...dep,
+        status: 'rejected',
+        rejectionReason: safeReason,
+      },
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, depPath);
+  }
+}
+
+export async function adminAdjustUserBalance(params: {
+  userId: string;
+  currencyId: string;
+  mode: 'add' | 'subtract' | 'set';
+  amount: number;
+}): Promise<{
+  success: boolean;
+  previousBalance?: number;
+  nextBalance?: number;
+  delta?: number;
+  error?: string;
+}> {
+  const path = `users/${params.userId}`;
+  if (!Number.isFinite(params.amount) || params.amount < 0) {
+    return { success: false, error: 'Укажите корректную неотрицательную сумму' };
+  }
+  try {
+    const snap = await getDoc(doc(db, 'users', params.userId));
+    if (!snap.exists()) {
+      return { success: false, error: 'Пользователь не найден' };
+    }
+    const user = mapUserDoc(snap.data());
+    const prev = Number(user.balances?.[params.currencyId] || 0);
+
+    let nextVal = prev;
+    if (params.mode === 'add') {
+      nextVal = prev + params.amount;
+    } else if (params.mode === 'subtract') {
+      nextVal = Math.max(0, prev - params.amount);
+    } else {
+      nextVal = params.amount;
+    }
+
+    // Round to avoid floating point artifacts like 0.30000000000000004
+    nextVal = Math.round(nextVal * 1e8) / 1e8;
+
+    const nextBalances = {
+      ...user.balances,
+      [params.currencyId]: nextVal,
+    };
+
+    await updateDoc(doc(db, 'users', params.userId), {
+      balances: nextBalances,
+      updatedAt: serverTimestamp(),
+    });
+
+    return {
+      success: true,
+      previousBalance: prev,
+      nextBalance: nextVal,
+      delta: Math.round((nextVal - prev) * 1e8) / 1e8,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -634,12 +889,13 @@ export async function createWithdrawal(params: {
   userId: string;
   currencyId: string;
   networkId: string;
+  bankName?: string;
   amount: number;
   fee: number;
   targetAddress: string;
   memo?: string;
 }): Promise<{ success: boolean; withdrawal?: WithdrawalTransaction; error?: string }> {
-  const { userId, currencyId, networkId, amount, fee, targetAddress, memo } = params;
+  const { userId, currencyId, networkId, bankName, amount, fee, targetAddress, memo } = params;
 
   const user = await fetchUserProfile(userId);
   if (!user) {
@@ -682,12 +938,14 @@ export async function createWithdrawal(params: {
     const num = Math.floor(10000 + Math.random() * 90000);
     const id = `WTH-${num}-${Date.now().toString(36).slice(-4)}`;
     const now = Date.now();
+    const cleanBank = bankName?.trim() || undefined;
 
     const payload = stripUndefined({
       id,
       userId,
       currencyId,
       networkId,
+      bankName: cleanBank,
       amount,
       fee,
       receiveAmount,
@@ -707,6 +965,7 @@ export async function createWithdrawal(params: {
         userId,
         currencyId,
         networkId,
+        bankName: cleanBank,
         amount,
         fee,
         receiveAmount,

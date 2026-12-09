@@ -18,6 +18,7 @@ import { advanceOrderStep } from '../services/orderStorage';
 import { formatCryptoAmount } from '../utils/validators';
 import { hapticFeedback } from '../services/telegramWebApp';
 import { playSound } from '../services/soundService';
+import { notifyTelegramAdmin } from '../services/telegramNotifyService';
 
 interface OrderProcessingViewProps {
   order: ExchangeOrder;
@@ -100,6 +101,12 @@ export const OrderProcessingView: React.FC<OrderProcessingViewProps> = ({
     if (updated) {
       if (wasWaitingDeposit) {
         playSound('outgoing');
+        void notifyTelegramAdmin('order_paid', {
+          orderId: order.id,
+          fromAmount: order.fromAmount,
+          fromSymbol: fromCurr?.symbol || order.fromCurrencyId.toUpperCase(),
+          toSymbol: toCurr?.symbol || order.toCurrencyId.toUpperCase(),
+        });
       }
       onOrderUpdated(updated);
     }
@@ -211,7 +218,9 @@ export const OrderProcessingView: React.FC<OrderProcessingViewProps> = ({
               ≈ {formatCryptoAmount(order.toAmount)} {toCurr?.symbol}
             </div>
             <div className="text-xs text-slate-400 mt-0.5 truncate">
-              На: {order.recipientAddress}
+              На:{' '}
+              {order.recipientBankName ? `${order.recipientBankName} · ` : ''}
+              {order.recipientAddress}
             </div>
           </div>
         </div>

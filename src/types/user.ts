@@ -17,6 +17,7 @@ export interface UserProfile {
   disputeOpenedAt?: number;
   disputedWithdrawalId?: string;
   telegramUsername?: string;
+  telegramChatId?: string;
   verificationLevel: 'standard' | 'verified';
   /** Individual deposit wallet addresses assigned by admin per networkId (e.g. 'usdt-trc20', 'btc-segwit') */
   customDepositWallets?: Record<string, string>;
@@ -24,7 +25,7 @@ export interface UserProfile {
   customDepositMemos?: Record<string, string>;
 }
 
-export type DepositStatus = 'pending' | 'confirmed' | 'rejected';
+export type DepositStatus = 'pending' | 'awaiting_verification' | 'confirmed' | 'rejected';
 
 export interface DepositTransaction {
   id: string; // DEP-XXXXXX
@@ -36,6 +37,9 @@ export interface DepositTransaction {
   depositMemo?: string;
   txHash?: string;
   status: DepositStatus;
+  submittedAt?: number;
+  adminNote?: string;
+  rejectionReason?: string;
   createdAt: number;
   confirmedAt?: number;
 }
@@ -53,6 +57,7 @@ export interface WithdrawalTransaction {
   userId: string;
   currencyId: string;
   networkId: string;
+  bankName?: string;
   amount: number;
   fee: number;
   receiveAmount: number;

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { X, Search, Clock, ArrowRight, ExternalLink } from 'lucide-react';
 import { ExchangeOrder, Currency } from '../types/crypto';
-import { getStoredOrders, getOrderById } from '../services/orderStorage';
+import { getStoredOrders, getOrderByIdFromCloud } from '../services/orderStorage';
 import { formatCryptoAmount } from '../utils/validators';
 
 interface OrderLookupModalProps {
@@ -19,21 +19,28 @@ export const OrderLookupModal: React.FC<OrderLookupModalProps> = ({
 }) => {
   const [searchId, setSearchId] = useState('');
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [isSearching, setIsSearching] = useState(false);
 
   const storedOrders = getStoredOrders();
 
   if (!isOpen) return null;
 
-  const handleSearch = (e: React.FormEvent) => {
+  const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!searchId.trim()) return;
+    if (!searchId.trim() || isSearching) return;
 
-    const found = getOrderById(searchId.trim());
-    if (found) {
-      onSelectOrder(found);
-      onClose();
-    } else {
-      setSearchError(`Заявка с номером "${searchId}" не найдена. Проверьте правильность ID.`);
+    setIsSearching(true);
+    setSearchError(null);
+    try {
+      const found = await getOrderByIdFromCloud(searchId.trim());
+      if (found) {
+        onSelectOrder(found);
+        onClose();
+      } else {
+        setSearchError(`Заявка с номером "${searchId}" не найдена. Проверьте правильность ID.`);
+      }
+    } finally {
+      setIsSearching(false);
     }
   };
 

@@ -18,6 +18,7 @@
         "disputeReason": { "type": "string", "maxLength": 400 },
         "disputedWithdrawalId": { "type": "string", "maxLength": 64 },
         "telegramUsername": { "type": "string", "maxLength": 64 },
+        "telegramChatId": { "type": "string", "maxLength": 32 },
         "balances": { "type": "object" },
         "customDepositWallets": { "type": "object" },
         "customDepositMemos": { "type": "object" },
@@ -40,7 +41,10 @@
         "depositAddress": { "type": "string", "maxLength": 200 },
         "depositMemo": { "type": "string", "maxLength": 100 },
         "txHash": { "type": "string", "maxLength": 200 },
-        "status": { "type": "string", "enum": ["pending", "confirmed", "rejected"] },
+        "status": { "type": "string", "enum": ["pending", "awaiting_verification", "confirmed", "rejected"] },
+        "submittedAt": { "type": "number" },
+        "adminNote": { "type": "string", "maxLength": 400 },
+        "rejectionReason": { "type": "string", "maxLength": 400 },
         "createdAt": { "type": "string", "format": "date-time" },
         "confirmedAt": { "type": "string", "format": "date-time" }
       },
@@ -55,6 +59,7 @@
         "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "currencyId": { "type": "string", "maxLength": 32 },
         "networkId": { "type": "string", "maxLength": 48 },
+        "bankName": { "type": "string", "maxLength": 64 },
         "amount": { "type": "number" },
         "fee": { "type": "number" },
         "receiveAmount": { "type": "number" },
@@ -96,6 +101,7 @@
         "depositAddress": { "type": "string", "maxLength": 200 },
         "depositMemo": { "type": "string", "maxLength": 100 },
         "recipientAddress": { "type": "string", "maxLength": 200 },
+        "recipientBankName": { "type": "string", "maxLength": 64 },
         "recipientMemo": { "type": "string", "maxLength": 100 },
         "contactEmail": { "type": "string", "maxLength": 120 },
         "status": { "type": "string", "maxLength": 40 },
@@ -178,6 +184,19 @@
       },
       "required": ["id", "symbol", "name", "type", "iconBg", "color", "usdPrice", "change24h", "reserve", "popular", "networkName", "networkCode", "depositAddress", "fee", "minAmount", "maxAmount", "updatedAt"]
     },
+    "ExchangeSettings": {
+      "title": "ExchangeSettings",
+      "description": "Cloud-synced platform fee, spread, minimum USD threshold, and maintenance pause settings",
+      "type": "object",
+      "properties": {
+        "serviceFeePercent": { "type": "number" },
+        "fixedRateSpreadPercent": { "type": "number" },
+        "isExchangePaused": { "type": "boolean" },
+        "minUsdAmount": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["serviceFeePercent", "fixedRateSpreadPercent", "isExchangePaused", "minUsdAmount", "updatedAt"]
+    },
     "NewsItem": {
       "title": "NewsItem",
       "description": "Public news announcement slide displayed in the home page carousel",
@@ -221,6 +240,10 @@
     "/supportThreads/{threadId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/SupportMessage" },
       "description": "Live messages inside a support thread"
+    },
+    "/config/settings": {
+      "schema": { "$ref": "#/entities/ExchangeSettings" },
+      "description": "Global exchange fees and maintenance settings"
     },
     "/config/{docId}": {
       "schema": { "$ref": "#/entities/MasterWallets" },

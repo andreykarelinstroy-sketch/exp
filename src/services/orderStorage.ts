@@ -1,6 +1,7 @@
 import {
   collection,
   doc,
+  getDoc,
   limit,
   onSnapshot,
   orderBy,
@@ -68,6 +69,21 @@ export function getOrderById(orderId: string): ExchangeOrder | null {
   const cleanId = orderId.trim().toUpperCase();
   const orders = getStoredOrders();
   return orders.find((o) => o.id.toUpperCase() === cleanId) || null;
+}
+
+export async function getOrderByIdFromCloud(orderId: string): Promise<ExchangeOrder | null> {
+  const cleanId = orderId.trim().toUpperCase();
+  const local = getOrderById(cleanId);
+  if (local) return local;
+  if (!auth.currentUser) return null;
+
+  try {
+    const snap = await getDoc(doc(db, 'orders', cleanId));
+    if (!snap.exists()) return null;
+    return mapOrderDoc(snap.data());
+  } catch {
+    return null;
+  }
 }
 
 export function saveOrder(order: ExchangeOrder): void {
@@ -254,4 +270,62 @@ export function updateExchangeSettings(partial: Partial<ExchangeSettings>): Exch
     console.error('Failed to save settings', err);
   }
   return updated;
+}
+
+export function subscribeExchangeSettings(
+  onUpdate: (settings: ExchangeSettings) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  return onSnapshot(
+    doc(db, 'config', 'settings'),
+    (snap) => {
+      if (!snap.exists()) return;
+      const raw = snap.data() as Record<string, unknown>;
+      const merged: ExchangeSettings = {
+        serviceFeePercent:
+          typeof raw.serviceFeePercent === 'number'
+            ? raw.serviceFeePercent
+            : DEFAULT_SETTINGS.serviceFeePercent,
+        fixedRateSpreadPercent:
+          typeof raw.fixedRateSpreadPercent === 'number'
+            ? raw.fixedRateSpreadPercent
+            : DEFAULT_SETTINGS.fixedRateSpreadPercent,
+        isExchangePaused: Boolean(raw.isExchangePaused),
+        minUsdAmount:
+          typeof raw.minUsdAmount === 'number'
+            ? raw.minUsdAmount
+            : DEFAULT_SETTINGS.minUsdAmount,
+      };
+      try {
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify(merged));
+      } catch {
+        // ignore storage quota
+      }
+      onUpdate(merged);
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+}
+
+export async function saveCloudExchangeSettings(
+  next: ExchangeSettings
+): Promise<ExchangeSettings> {
+  const clean: ExchangeSettings = {
+    serviceFeePercent: Math.max(0, Math.min(15, Number(next.serviceFeePercent) || 0)),
+    fixedRateSpreadPercent: Math.max(0, Math.min(15, Number(next.fixedRateSpreadPercent) || 0)),
+    isExchangePaused: Boolean(next.isExchangePaused),
+    minUsdAmount: Math.max(1, Math.min(10000, Number(next.minUsdAmount) || 15)),
+  };
+  updateExchangeSettings(clean);
+  try {
+    await setDoc(doc(db, 'config', 'settings'), {
+      ...clean,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'config/settings');
+  }
+  return clean;
 }

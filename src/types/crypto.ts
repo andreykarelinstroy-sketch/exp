@@ -61,6 +61,7 @@ export interface ExchangeOrder {
   depositAddress: string;
   depositMemo?: string;
   recipientAddress: string;
+  recipientBankName?: string;
   recipientMemo?: string;
   contactEmail?: string;
   userId?: string; // ID of the client account if logged in

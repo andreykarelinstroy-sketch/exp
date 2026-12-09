@@ -28,6 +28,7 @@ interface CabinetAuthGateProps {
   onCancelPendingGoogle?: () => void;
   isTelegramWebApp?: boolean;
   telegramUsername?: string;
+  telegramChatId?: string;
 }
 
 export const CabinetAuthGate: React.FC<CabinetAuthGateProps> = ({
@@ -36,6 +37,7 @@ export const CabinetAuthGate: React.FC<CabinetAuthGateProps> = ({
   onCancelPendingGoogle,
   isTelegramWebApp = false,
   telegramUsername,
+  telegramChatId,
 }) => {
   const [mode, setMode] = useState<'register' | 'login'>('register');
 
@@ -120,6 +122,8 @@ export const CabinetAuthGate: React.FC<CabinetAuthGateProps> = ({
         login: cleanLogin,
         acceptedTerms,
         verificationLevel: 'verified',
+        telegramUsername,
+        telegramChatId,
       });
       setGooglePendingUser(null);
       onAuthenticated(profile);
@@ -156,6 +160,8 @@ export const CabinetAuthGate: React.FC<CabinetAuthGateProps> = ({
         password: regPassword,
         confirmPassword: regConfirmPassword,
         acceptedTerms,
+        telegramUsername,
+        telegramChatId,
       });
       if (!res.success || !res.user) {
         setError(res.error || 'Ошибка регистрации');

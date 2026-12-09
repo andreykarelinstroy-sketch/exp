@@ -8,6 +8,8 @@
 5. **Verified Admin Bootstrap**: Admin privileges require either `/admins/{request.auth.uid}` existence OR `request.auth.token.email == "andreykarelinstroy@gmail.com" && request.auth.token.email_verified == true`.
 6. **Temporal & ID Integrity**: All document IDs are validated against `^[a-zA-Z0-9_\-]+$` (max 128 chars), and all `createdAt` / `updatedAt` timestamps must match `request.time`.
 7. **Public News Carousel Integrity**: Documents in `/news/{newsId}` contain strictly non-PII public announcement fields, are readable publicly for home-screen display, and can only be created, updated, or deleted by verified Admins with strict schema, string-length, `createdAt` immutability, and `request.time` enforcement.
+8. **Deposit Verification Gate**: Clicking "Средства отправлены" moves a deposit only from `pending` to `awaiting_verification`. Self-confirming to `confirmed` by the owner requires a real blockchain `txHash` (>= 24 chars); manual approval (`confirmed` without TXID) or `rejected` is restricted exclusively to `isAdmin()`.
+9. **Cloud Exchange Settings Protection**: `/config/settings` is readable publicly (fee rates and maintenance state only, no PII) and writable exclusively by verified Admins (`isAdmin()`).
 
 ## 2. Adversarial "Dirty Dozen" Payloads (Expected: PERMISSION_DENIED)
 1. **Unauthenticated read of `/users/uid1`**: Missing `request.auth`.
@@ -23,3 +25,4 @@
 11. **ID poisoning**: Creating `/deposits/../../evil_1500_char_id` with oversized or invalid characters.
 12. **Client timestamp forgery**: Creating `/orders/ord1` with backdated `createdAt` instead of `request.time`.
 13. **Unauthorized news injection**: Non-admin user trying to create, edit, or delete `/news/{newsId}`.
+14. **Deposit self-confirmation without TXID**: Non-admin owner trying to set `status: "confirmed"` on a deposit without a valid `txHash`, or overwrite `adminNote` / `rejectionReason`.

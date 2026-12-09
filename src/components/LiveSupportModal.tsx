@@ -13,6 +13,7 @@ import {
 import { signInWithGoogleCabinet } from '../services/userService';
 import { hapticFeedback } from '../services/telegramWebApp';
 import { playSound } from '../services/soundService';
+import { notifyTelegramAdmin } from '../services/telegramNotifyService';
 
 interface LiveSupportModalProps {
   isOpen: boolean;
@@ -162,6 +163,11 @@ export const LiveSupportModal: React.FC<LiveSupportModalProps> = ({
       });
       hapticFeedback('light');
       playSound('outgoing');
+      void notifyTelegramAdmin('support_message', {
+        userLogin: currentUser.login,
+        clientCode: currentUser.clientCode || currentUser.id,
+        text,
+      });
       if (textToSend === undefined) {
         setInput('');
       }
