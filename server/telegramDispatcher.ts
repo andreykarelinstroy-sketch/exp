@@ -1,8 +1,30 @@
-import firebaseConfig from '../firebase-applet-config.json' with { type: 'json' };
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 
 const ADMIN_EMAIL = 'andreykarelinstroy@gmail.com';
-const FIREBASE_API_KEY =
-  process.env.FIREBASE_WEB_API_KEY || firebaseConfig.apiKey;
+const FIREBASE_PROJECT_ID =
+  process.env.FIREBASE_PROJECT_ID || 'centering-gear-6xhgq';
+
+function loadFallbackFirebaseApiKey(): string {
+  if (process.env.FIREBASE_WEB_API_KEY) {
+    return process.env.FIREBASE_WEB_API_KEY;
+  }
+  try {
+    const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+    if (fs.existsSync(cfgPath)) {
+      const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
+        apiKey?: string;
+      };
+      if (parsed.apiKey) return parsed.apiKey;
+    }
+  } catch {
+    // Optional fallback only
+  }
+  return '';
+}
+
+const FIREBASE_API_KEY = loadFallbackFirebaseApiKey();
 
 export type TelegramNotifyEventType =
   | 'support_message'
@@ -33,6 +55,8 @@ export interface DispatchResult {
     ok: boolean;
     configured: boolean;
     delivered?: boolean;
+    deliveredCount?: number;
+    totalTargets?: number;
     reason?: string;
     error?: string;
   };
@@ -46,13 +70,54 @@ function escapeHtml(val: unknown, maxLen = 350): string {
     .replace(/>/g, '&gt;');
 }
 
-function getEnvConfig(): { botToken: string; adminChatId: string; configured: boolean } {
-  const botToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
-  const adminChatId = (process.env.TELEGRAM_ADMIN_CHAT_ID || '').trim();
+function readRuntimeEnv(names: string[]): string {
+  const netlifyEnv = (
+    globalThis as { Netlify?: { env?: { get?: (key: string) => string | undefined } } }
+  ).Netlify?.env;
+
+  for (const name of names) {
+    const fromNetlify = netlifyEnv?.get?.(name);
+    if (fromNetlify && fromNetlify.trim()) {
+      return fromNetlify.trim();
+    }
+    const fromProcess = process.env[name];
+    if (fromProcess && fromProcess.trim()) {
+      return fromProcess.trim();
+    }
+  }
+  return '';
+}
+
+function parseAdminChatIds(raw: string): string[] {
+  if (!raw) return [];
+  const tokens = raw
+    .split(/[\s,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return Array.from(new Set(tokens));
+}
+
+function getEnvConfig(): {
+  botToken: string;
+  adminChatIds: string[];
+  configured: boolean;
+} {
+  const botToken = readRuntimeEnv([
+    'TELEGRAM_BOT_TOKEN',
+    'TG_BOT_TOKEN',
+    'BOT_TOKEN',
+  ]);
+  const rawAdminIds = readRuntimeEnv([
+    'TELEGRAM_ADMIN_CHAT_ID',
+    'TELEGRAM_ADMIN_IDS',
+    'ADMIN_CHAT_ID',
+    'TELEGRAM_CHAT_ID',
+  ]);
+  const adminChatIds = parseAdminChatIds(rawAdminIds);
   return {
     botToken,
-    adminChatId,
-    configured: Boolean(botToken && adminChatId),
+    adminChatIds,
+    configured: Boolean(botToken && adminChatIds.length > 0),
   };
 }
 
@@ -61,13 +126,108 @@ export function getTelegramConfigStatus(): {
   configured: boolean;
   hasBotToken: boolean;
   hasAdminChatId: boolean;
+  adminChatCount: number;
 } {
-  const { botToken, adminChatId, configured } = getEnvConfig();
+  const { botToken, adminChatIds, configured } = getEnvConfig();
   return {
     ok: true,
     configured,
     hasBotToken: Boolean(botToken),
-    hasAdminChatId: Boolean(adminChatId),
+    hasAdminChatId: adminChatIds.length > 0,
+    adminChatCount: adminChatIds.length,
+  };
+}
+
+let cachedCerts: { keys: Record<string, string>; expiresAt: number } | null = null;
+
+async function getFirebasePublicCerts(): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (cachedCerts && cachedCerts.expiresAt > now) {
+    return cachedCerts.keys;
+  }
+  const res = await fetch(
+    'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com'
+  );
+  if (!res.ok) {
+    throw new Error(`Failed to fetch Firebase certs (${res.status})`);
+  }
+  const keys = (await res.json()) as Record<string, string>;
+  const cacheControl = res.headers.get('cache-control') || '';
+  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+  const ttlMs = (maxAgeMatch ? Number(maxAgeMatch[1]) : 3600) * 1000;
+  cachedCerts = { keys, expiresAt: now + Math.max(60_000, ttlMs) };
+  return keys;
+}
+
+function decodeBase64UrlJson<T>(segment: string): T | null {
+  try {
+    const padded = segment.replace(/-/g, '+').replace(/_/g, '/');
+    const json = Buffer.from(padded, 'base64').toString('utf8');
+    return JSON.parse(json) as T;
+  } catch {
+    return null;
+  }
+}
+
+async function verifyFirebaseJwtLocally(
+  idToken: string
+): Promise<VerifiedFirebaseUser | null> {
+  const parts = idToken.split('.');
+  if (parts.length !== 3) return null;
+
+  const header = decodeBase64UrlJson<{ alg?: string; kid?: string }>(parts[0]);
+  const payload = decodeBase64UrlJson<{
+    aud?: string;
+    iss?: string;
+    sub?: string;
+    user_id?: string;
+    exp?: number;
+    iat?: number;
+    email?: string;
+    email_verified?: boolean;
+  }>(parts[1]);
+
+  if (!header || !payload || header.alg !== 'RS256' || !header.kid) {
+    return null;
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (
+    payload.aud !== FIREBASE_PROJECT_ID ||
+    payload.iss !== `https://securetoken.google.com/${FIREBASE_PROJECT_ID}` ||
+    !payload.sub ||
+    typeof payload.exp !== 'number' ||
+    payload.exp <= nowSec
+  ) {
+    return null;
+  }
+
+  const certs = await getFirebasePublicCerts();
+  const certPem = certs[header.kid];
+  if (!certPem) return null;
+
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${parts[0]}.${parts[1]}`);
+  verifier.end();
+
+  const signatureBuf = Buffer.from(
+    parts[2].replace(/-/g, '+').replace(/_/g, '/'),
+    'base64'
+  );
+  if (!verifier.verify(certPem, signatureBuf)) {
+    return null;
+  }
+
+  const email = (payload.email || '').trim();
+  const emailVerified = Boolean(payload.email_verified);
+  const isAdmin =
+    email.toLowerCase() === ADMIN_EMAIL.toLowerCase() && emailVerified;
+
+  return {
+    uid: payload.sub,
+    email,
+    emailVerified,
+    isAdmin,
   };
 }
 
@@ -76,7 +236,16 @@ export async function verifyFirebaseIdToken(
 ): Promise<VerifiedFirebaseUser | null> {
   if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
   const idToken = authHeader.slice(7).trim();
-  if (!idToken || idToken.length > 4096) return null;
+  if (!idToken || idToken.length > 8192) return null;
+
+  try {
+    const localVerified = await verifyFirebaseJwtLocally(idToken);
+    if (localVerified) return localVerified;
+  } catch {
+    // Fall back to IdentityToolkit lookup if cert fetch is unavailable
+  }
+
+  if (!FIREBASE_API_KEY) return null;
 
   try {
     const res = await fetch(
@@ -115,11 +284,33 @@ export async function verifyFirebaseIdToken(
   }
 }
 
+function formatTelegramApiError(rawError: string, chatId: string): string {
+  const lower = rawError.toLowerCase();
+  if (lower.includes('chat not found')) {
+    return `Чат ${chatId} не найден: проверьте числовой Chat ID и убедитесь, что админ нажал /start в боте.`;
+  }
+  if (lower.includes('bot was blocked')) {
+    return `Админ (${chatId}) заблокировал бота — нужно разблокировать бота и нажать /start.`;
+  }
+  if (lower.includes('unauthorized') || lower.includes('not found')) {
+    return 'Неверный TELEGRAM_BOT_TOKEN (Telegram API отклонил токен бота).';
+  }
+  return rawError;
+}
+
 async function sendTelegramBotMessage(
   botToken: string,
   chatId: string,
   htmlText: string
 ): Promise<{ ok: boolean; error?: string }> {
+  const cleanChatId = chatId.trim();
+  if (!/^-?\d{5,20}$/.test(cleanChatId) && !/^@[a-zA-Z0-9_]{5,}$/.test(cleanChatId)) {
+    return {
+      ok: false,
+      error: `Некорректный формат Chat ID («${cleanChatId}»). Нужен числовой ID (например 123456789 или -100...).`,
+    };
+  }
+
   try {
     const res = await fetch(
       `https://api.telegram.org/bot${encodeURIComponent(botToken)}/sendMessage`,
@@ -127,7 +318,7 @@ async function sendTelegramBotMessage(
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          chat_id: chatId,
+          chat_id: cleanChatId,
           text: htmlText,
           parse_mode: 'HTML',
           disable_web_page_preview: true,
@@ -142,7 +333,10 @@ async function sendTelegramBotMessage(
     if (!res.ok || !payload.ok) {
       return {
         ok: false,
-        error: payload.description || `Telegram API HTTP ${res.status}`,
+        error: formatTelegramApiError(
+          payload.description || `Telegram API HTTP ${res.status}`,
+          cleanChatId
+        ),
       };
     }
     return { ok: true };
@@ -394,7 +588,7 @@ export async function dispatchTelegramNotification(params: {
   body: unknown;
   authHeader?: string | null;
 }): Promise<DispatchResult> {
-  const { botToken, adminChatId, configured } = getEnvConfig();
+  const { botToken, adminChatIds, configured } = getEnvConfig();
 
   if (!params.body || typeof params.body !== 'object') {
     return {
@@ -440,13 +634,17 @@ export async function dispatchTelegramNotification(params: {
   }
 
   if (!configured) {
+    const missing: string[] = [];
+    if (!botToken) missing.push('TELEGRAM_BOT_TOKEN');
+    if (adminChatIds.length === 0) missing.push('TELEGRAM_ADMIN_CHAT_ID');
     return {
       status: 200,
       body: {
         ok: false,
         configured: false,
         delivered: false,
-        reason: 'Переменные TELEGRAM_BOT_TOKEN и TELEGRAM_ADMIN_CHAT_ID не настроены на сервере',
+        reason: `На сервере не заданы переменные: ${missing.join(', ')}`,
+        error: `На сервере не заданы: ${missing.join(' и ')}. Добавьте их в Netlify Environment Variables (сделайте Redeploy) или в AI Studio Secrets.`,
       },
     };
   }
@@ -478,6 +676,8 @@ export async function dispatchTelegramNotification(params: {
         ok: sent.ok,
         configured: true,
         delivered: sent.ok,
+        deliveredCount: sent.ok ? 1 : 0,
+        totalTargets: 1,
         error: sent.error,
       },
     };
@@ -491,14 +691,23 @@ export async function dispatchTelegramNotification(params: {
     };
   }
 
-  const sent = await sendTelegramBotMessage(botToken, adminChatId, adminMsg);
+  const results = await Promise.all(
+    adminChatIds.map((chatId) => sendTelegramBotMessage(botToken, chatId, adminMsg))
+  );
+  const deliveredCount = results.filter((r) => r.ok).length;
+  const errors = results
+    .map((r) => r.error)
+    .filter((e): e is string => Boolean(e));
+
   return {
     status: 200,
     body: {
-      ok: sent.ok,
+      ok: deliveredCount > 0,
       configured: true,
-      delivered: sent.ok,
-      error: sent.error,
+      delivered: deliveredCount > 0,
+      deliveredCount,
+      totalTargets: adminChatIds.length,
+      error: errors.length > 0 ? errors.join(' | ') : undefined,
     },
   };
 }

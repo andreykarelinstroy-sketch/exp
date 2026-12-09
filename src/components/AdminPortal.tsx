@@ -279,6 +279,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [tgBotStatus, setTgBotStatus] = useState<TelegramConfigStatus | null>(null);
   const [isTestingTg, setIsTestingTg] = useState(false);
+  const [tgTestFeedback, setTgTestFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [soundEnabled, setSoundEnabledState] = useState<boolean>(() => isSoundEnabled());
@@ -1205,16 +1206,32 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const handleTestTelegramNotification = async () => {
     if (isTestingTg) return;
     setIsTestingTg(true);
+    setTgTestFeedback(null);
     try {
       const status = await fetchTelegramStatus();
       setTgBotStatus(status);
       const res = await notifyTelegramAdmin('test_admin');
       if (!res.configured) {
-        showToast('Добавьте TELEGRAM_BOT_TOKEN и TELEGRAM_ADMIN_CHAT_ID в переменные окружения сервера / Netlify.');
+        const msg =
+          res.error ||
+          'Добавьте TELEGRAM_BOT_TOKEN и TELEGRAM_ADMIN_CHAT_ID в переменные окружения Netlify (и перезапустите деплой) или AI Studio Secrets.';
+        setTgTestFeedback({ ok: false, text: msg });
+        showToast(msg);
       } else if (res.delivered) {
-        showToast('Тестовое уведомление отправлено вашему Telegram-боту!');
+        const countText =
+          typeof res.deliveredCount === 'number' && typeof res.totalTargets === 'number'
+            ? ` (${res.deliveredCount} из ${res.totalTargets} получателей)`
+            : '';
+        const partialWarn = res.error ? ` · Ошибки по части ID: ${res.error}` : '';
+        const msg = `Тест доставлен в Telegram${countText}${partialWarn}`;
+        setTgTestFeedback({ ok: !res.error, text: msg });
+        showToast(msg);
       } else {
-        showToast(res.error || 'Telegram API вернул ошибку. Проверьте Chat ID и запуск бота (/start).');
+        const msg =
+          res.error ||
+          'Telegram API отклонил отправку. Проверьте Chat ID и нажмите /start в боте.';
+        setTgTestFeedback({ ok: false, text: msg });
+        showToast(msg);
       }
     } finally {
       setIsTestingTg(false);
@@ -2197,10 +2214,26 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         <div className="flex justify-between">
                           <span className="text-slate-400">TELEGRAM_ADMIN_CHAT_ID:</span>
                           <span className={tgBotStatus?.hasAdminChatId ? 'text-emerald-400' : 'text-slate-500'}>
-                            {tgBotStatus?.hasAdminChatId ? 'задан' : 'не задан'}
+                            {tgBotStatus?.hasAdminChatId
+                              ? `задан${tgBotStatus.adminChatCount ? ` (${tgBotStatus.adminChatCount} адм.)` : ''}`
+                              : 'не задан'}
                           </span>
                         </div>
                       </div>
+                      <p className="text-[11px] text-slate-500 leading-relaxed">
+                        Можно указать несколько админов через запятую в <span className="font-mono text-slate-300">TELEGRAM_ADMIN_CHAT_ID</span>. Каждый админ должен хотя бы раз нажать <span className="font-mono text-slate-300">/start</span> в боте.
+                      </p>
+                      {tgTestFeedback && (
+                        <div
+                          className={`p-2.5 rounded-xl border text-[11px] leading-relaxed ${
+                            tgTestFeedback.ok
+                              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                              : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                          }`}
+                        >
+                          {tgTestFeedback.text}
+                        </div>
+                      )}
                     </div>
 
                     <button

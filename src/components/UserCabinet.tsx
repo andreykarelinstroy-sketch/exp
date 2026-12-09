@@ -293,6 +293,17 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
         if (confirmed) {
           playSound('outgoing');
           setActiveDeposit(confirmed);
+          void notifyTelegramAdmin('deposit_submitted', {
+            depositId: confirmed.id,
+            userLogin: user.login,
+            clientCode: user.clientCode || user.id,
+            amount: confirmed.amount,
+            currencyId: confirmed.currencyId,
+            currencySymbol: selectedDepCurrency.symbol,
+            networkId: confirmed.networkId,
+            networkName: selectedDepNetwork.name,
+            txHash: confirmed.txHash,
+          });
         }
       }
     } finally {
@@ -318,6 +329,17 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
         if (confirmed) {
           playSound('outgoing');
           setActiveDeposit(confirmed);
+          void notifyTelegramAdmin('deposit_submitted', {
+            depositId: confirmed.id,
+            userLogin: user.login,
+            clientCode: user.clientCode || user.id,
+            amount: confirmed.amount,
+            currencyId: confirmed.currencyId,
+            currencySymbol: selectedDepCurrency.symbol,
+            networkId: confirmed.networkId,
+            networkName: selectedDepNetwork.name,
+            txHash: confirmed.txHash,
+          });
         }
       } else if (res.error) {
         setWeb3Error(res.error);
