@@ -17,6 +17,7 @@ import { ExchangeOrder, Currency } from '../types/crypto';
 import { advanceOrderStep } from '../services/orderStorage';
 import { formatCryptoAmount } from '../utils/validators';
 import { hapticFeedback } from '../services/telegramWebApp';
+import { playSound } from '../services/soundService';
 
 interface OrderProcessingViewProps {
   order: ExchangeOrder;
@@ -94,8 +95,12 @@ export const OrderProcessingView: React.FC<OrderProcessingViewProps> = ({
   };
 
   const handleManualAdvance = () => {
+    const wasWaitingDeposit = order.status === 'waiting_deposit';
     const updated = advanceOrderStep(order.id);
     if (updated) {
+      if (wasWaitingDeposit) {
+        playSound('outgoing');
+      }
       onOrderUpdated(updated);
     }
   };

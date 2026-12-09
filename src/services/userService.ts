@@ -767,16 +767,23 @@ export async function unfreezeUserWithdrawals(
       withdrawalsFrozen: false,
       freezeReason: deleteField(),
       frozenAt: deleteField(),
+      disputeOpen: false,
+      disputeReason: deleteField(),
+      disputeOpenedAt: deleteField(),
+      disputedWithdrawalId: deleteField(),
       updatedAt: serverTimestamp(),
     });
 
     const frozenForUser = existingWithdrawals.filter(
-      (w) => w.userId === userId && w.status === 'frozen_by_admin'
+      (w) =>
+        w.userId === userId &&
+        (w.status === 'frozen_by_admin' || w.status === 'in_dispute')
     );
     await Promise.all(
       frozenForUser.map((w) =>
         updateDoc(doc(db, 'withdrawals', w.id), {
           status: 'pending',
+          freezeReason: deleteField(),
           updatedAt: serverTimestamp(),
         })
       )
@@ -790,6 +797,7 @@ export async function freezeWithdrawalAndOpenDispute(
   withdrawalId: string,
   reason: string
 ): Promise<void> {
+  const safeReason = reason.trim().slice(0, 390) || 'Проверка безопасности';
   try {
     const wSnap = await getDoc(doc(db, 'withdrawals', withdrawalId));
     if (!wSnap.exists()) return;
@@ -797,15 +805,16 @@ export async function freezeWithdrawalAndOpenDispute(
 
     await updateDoc(doc(db, 'withdrawals', withdrawalId), {
       status: 'in_dispute',
-      freezeReason: reason,
+      freezeReason: safeReason,
       updatedAt: serverTimestamp(),
     });
 
     await updateDoc(doc(db, 'users', w.userId), {
       withdrawalsFrozen: true,
-      freezeReason: reason,
+      freezeReason: safeReason,
+      frozenAt: Date.now(),
       disputeOpen: true,
-      disputeReason: reason,
+      disputeReason: safeReason,
       disputeOpenedAt: Date.now(),
       disputedWithdrawalId: withdrawalId,
       updatedAt: serverTimestamp(),
@@ -868,6 +877,7 @@ export async function resolveDisputeAndManualPayout(params: {
   customTxHash?: string;
 }): Promise<{ success: boolean; error?: string }> {
   const { withdrawalId, resolutionNote, payoutAddress, customTxHash } = params;
+  const safeNote = resolutionNote.trim().slice(0, 390);
   try {
     const wSnap = await getDoc(doc(db, 'withdrawals', withdrawalId));
     if (!wSnap.exists()) {
@@ -894,7 +904,7 @@ export async function resolveDisputeAndManualPayout(params: {
       status: 'completed',
       resolvedByAdmin: true,
       resolvedAt: Date.now(),
-      disputeResolutionNote: resolutionNote,
+      disputeResolutionNote: safeNote || 'Выплата одобрена вручную.',
       payoutTxHash: txHash,
       updatedAt: serverTimestamp(),
     });
@@ -904,6 +914,7 @@ export async function resolveDisputeAndManualPayout(params: {
     await updateDoc(doc(db, 'users', w.userId), {
       disputeOpen: false,
       disputeReason: deleteField(),
+      disputeOpenedAt: deleteField(),
       disputedWithdrawalId: deleteField(),
       withdrawalsFrozen: false,
       freezeReason: deleteField(),
@@ -921,19 +932,26 @@ export async function rejectWithdrawalAndRefund(
   withdrawalId: string,
   reason: string
 ): Promise<{ success: boolean; error?: string }> {
+  const safeReason = reason.trim().slice(0, 390) || 'Отклонено службой безопасности';
   try {
     const wSnap = await getDoc(doc(db, 'withdrawals', withdrawalId));
     if (!wSnap.exists()) {
       return { success: false, error: 'Заявка на вывод не найдена' };
     }
     const w = mapWithdrawalDoc(wSnap.data());
-    if (w.status === 'completed') {
-      return { success: false, error: 'Нельзя отклонить уже выполненную выплату' };
+    if (w.status === 'completed' || w.status === 'rejected') {
+      return {
+        success: false,
+        error:
+          w.status === 'completed'
+            ? 'Нельзя отклонить уже выполненную выплату'
+            : 'Средства по этой заявке уже были возвращены ранее',
+      };
     }
 
     await updateDoc(doc(db, 'withdrawals', withdrawalId), {
       status: 'rejected',
-      freezeReason: reason,
+      freezeReason: safeReason,
       updatedAt: serverTimestamp(),
     });
 
@@ -941,12 +959,22 @@ export async function rejectWithdrawalAndRefund(
     if (user) {
       const nextBalances = {
         ...user.balances,
-        [w.currencyId]: (user.balances[w.currencyId] || 0) + w.amount,
+        [w.currencyId]: Number(user.balances?.[w.currencyId] || 0) + w.amount,
       };
-      await updateDoc(doc(db, 'users', w.userId), {
+      const userUpdates: Record<string, unknown> = {
         balances: nextBalances,
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (user.disputedWithdrawalId === withdrawalId || w.status === 'in_dispute' || w.status === 'frozen_by_admin') {
+        userUpdates.disputeOpen = false;
+        userUpdates.disputeReason = deleteField();
+        userUpdates.disputeOpenedAt = deleteField();
+        userUpdates.disputedWithdrawalId = deleteField();
+        userUpdates.withdrawalsFrozen = false;
+        userUpdates.freezeReason = deleteField();
+        userUpdates.frozenAt = deleteField();
+      }
+      await updateDoc(doc(db, 'users', w.userId), userUpdates);
     }
 
     return { success: true };

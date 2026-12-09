@@ -199,37 +199,37 @@ export const ExchangeWidget: React.FC<ExchangeWidgetProps> = ({
       {/* Main Terminal Surface */}
       <div className="surface-luxury rounded-2xl overflow-hidden">
         {/* Top Mode Bar */}
-        <div className="px-3.5 sm:px-5 py-3 border-b border-white/[0.07] bg-[#0A0E14] flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-1 p-1 bg-[#06080C] border border-white/[0.07] rounded-lg overflow-x-auto no-scrollbar max-w-full">
+        <div className="px-4 sm:px-5 py-3 border-b border-white/[0.07] bg-[#0B0F17] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1 p-1 bg-[#07090D] border border-white/[0.07] rounded-lg overflow-x-auto no-scrollbar max-w-full">
             <button
               type="button"
               onClick={() => setRateMode('float')}
-              className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-md text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
                 rateMode === 'float'
-                  ? 'bg-white/[0.08] text-white'
+                  ? 'bg-white/[0.09] text-white'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              <Zap className={`w-3.5 h-3.5 ${rateMode === 'float' ? 'text-emerald-400' : 'text-slate-500'}`} />
+              <Zap className={`w-3 h-3 ${rateMode === 'float' ? 'text-emerald-400' : 'text-slate-500'}`} />
               <span>Плавающий ({settings.serviceFeePercent}%)</span>
             </button>
             <button
               type="button"
               onClick={() => setRateMode('fixed')}
-              className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-md text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
                 rateMode === 'fixed'
-                  ? 'bg-white/[0.08] text-white'
+                  ? 'bg-white/[0.09] text-white'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              <Lock className={`w-3.5 h-3.5 ${rateMode === 'fixed' ? 'text-emerald-400' : 'text-slate-500'}`} />
+              <Lock className={`w-3 h-3 ${rateMode === 'fixed' ? 'text-[#E2C98F]' : 'text-slate-500'}`} />
               <span>Фикс · 20 мин</span>
             </button>
           </div>
 
-          <div className="flex items-center gap-1.5 text-[11px] sm:text-xs text-slate-400 font-mono tabular-nums">
-            <Clock className="w-3.5 h-3.5 text-slate-500" />
-            <span>~{fromNetwork.estimatedMinutes + toNetwork.estimatedMinutes} мин</span>
+          <div className="hidden sm:flex items-center gap-1.5 text-[11px] text-slate-400 whitespace-nowrap shrink-0">
+            <Clock className="w-3.5 h-3.5 text-emerald-400" />
+            <span>Авто-выплата · 2–5 мин</span>
           </div>
         </div>
 

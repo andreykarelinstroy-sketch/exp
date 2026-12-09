@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import QRCode from 'qrcode';
 import {
   User,
@@ -39,6 +39,7 @@ import {
   sendWeb3Transaction,
   OnchainTxVerification,
 } from '../services/blockchainService';
+import { playSound } from '../services/soundService';
 
 interface UserCabinetProps {
   user: UserProfile;
@@ -95,6 +96,9 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
   const [isSubmittingDispute, setIsSubmittingDispute] = useState(false);
 
   const [copiedItem, setCopiedItem] = useState<string | null>(null);
+  const depositsHydratedRef = useRef(false);
+  const knownDepositStatusRef = useRef<Record<string, string>>({});
+  const localConfirmAtRef = useRef<number>(0);
 
   const selectedDepCurrency = currencies.find((c) => c.id === depCurrencyId) || currencies[0];
   const selectedDepNetwork =
@@ -115,7 +119,36 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
   };
 
   useEffect(() => {
-    const unsubDep = subscribeUserDeposits(user.id, setDeposits);
+    depositsHydratedRef.current = false;
+    knownDepositStatusRef.current = {};
+
+    const unsubDep = subscribeUserDeposits(user.id, (list) => {
+      setDeposits(list);
+      if (!depositsHydratedRef.current) {
+        const map: Record<string, string> = {};
+        list.forEach((d) => {
+          map[d.id] = d.status;
+        });
+        knownDepositStatusRef.current = map;
+        depositsHydratedRef.current = true;
+        return;
+      }
+
+      let confirmedExternally = false;
+      const nextMap: Record<string, string> = {};
+      list.forEach((d) => {
+        nextMap[d.id] = d.status;
+        const prev = knownDepositStatusRef.current[d.id];
+        if (d.status === 'confirmed' && prev !== 'confirmed') {
+          confirmedExternally = true;
+        }
+      });
+      knownDepositStatusRef.current = nextMap;
+
+      if (confirmedExternally && Date.now() - localConfirmAtRef.current > 3000) {
+        playSound('funds');
+      }
+    });
     const unsubWth = subscribeUserWithdrawals(user.id, setWithdrawals);
     return () => {
       unsubDep();
@@ -215,8 +248,10 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
       setTxVerificationResult(res);
 
       if (res.isValid && res.isConfirmed) {
+        localConfirmAtRef.current = Date.now();
         const confirmed = await confirmDeposit(activeDeposit.id, res.txHash);
         if (confirmed) {
+          playSound('outgoing');
           setActiveDeposit(confirmed);
         }
       }
@@ -238,8 +273,10 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
 
       if (res.success && res.txHash) {
         setInputTxHash(res.txHash);
+        localConfirmAtRef.current = Date.now();
         const confirmed = await confirmDeposit(activeDeposit.id, res.txHash);
         if (confirmed) {
+          playSound('outgoing');
           setActiveDeposit(confirmed);
         }
       } else if (res.error) {
@@ -261,8 +298,10 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
     if (!activeDeposit || isSubmittingFundsSent) return;
     setIsSubmittingFundsSent(true);
     try {
+      localConfirmAtRef.current = Date.now();
       const confirmed = await confirmDeposit(activeDeposit.id);
       if (confirmed) {
+        playSound('outgoing');
         setActiveDeposit(confirmed);
       }
     } finally {
@@ -303,6 +342,7 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
       if (!res.success) {
         setWthError(res.error || 'Ошибка при создании заявки на вывод');
       } else {
+        playSound('outgoing');
         setWthSuccess(`Заявка на вывод ${res.withdrawal?.id} успешно создана и передана на обработку`);
         setWthAmount('');
         setWthTargetAddress('');
@@ -329,6 +369,7 @@ export const UserCabinet: React.FC<UserCabinetProps> = ({
       });
 
       if (res.success) {
+        playSound('outgoing');
         setDisputeSuccessMsg(`Новый адрес (${replacementAddr.trim()}) передан в финансовый отдел для проведения ручной выплаты.`);
         setTimeout(() => {
           setIsDisputeModalOpen(false);

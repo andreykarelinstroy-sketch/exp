@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
 import { motion } from 'motion/react';
 import {
@@ -50,6 +50,13 @@ import {
   hapticFeedback,
   TelegramContextInfo,
 } from './services/telegramWebApp';
+import {
+  initAudioUnlock,
+  isSoundEnabled,
+  setSoundEnabled,
+  playSound,
+} from './services/soundService';
+import { subscribeSupportThreadHeader } from './services/supportService';
 import privateMetalCardImg from './assets/images/private_metal_card_1796639388845.jpg';
 import amlCrystalPrismImg from './assets/images/aml_crystal_prism_1796639389569.jpg';
 import vaultObsidianHardwareImg from './assets/images/vault_obsidian_hardware_1796636527433.jpg';
@@ -78,6 +85,16 @@ export default function App() {
   const [isOperatorOpen, setIsOperatorOpen] = useState(false);
   const [isAdminOpen, setIsAdminOpen] = useState(false);
   const [isSupportOpen, setIsSupportOpen] = useState(false);
+  const [soundEnabled, setSoundEnabledState] = useState<boolean>(() => isSoundEnabled());
+  const [unreadSupportCount, setUnreadSupportCount] = useState(0);
+
+  const isSupportOpenRef = useRef(false);
+  const supportHeaderHydratedRef = useRef(false);
+  const prevUnreadUserRef = useRef(0);
+
+  useEffect(() => {
+    isSupportOpenRef.current = isSupportOpen;
+  }, [isSupportOpen]);
 
   // Telegram Mini App context
   const [tgContext, setTgContext] = useState<TelegramContextInfo>({
@@ -201,6 +218,7 @@ export default function App() {
 
   // Verify Firestore connection and sync master gateway wallets, custom coins, and news on mount
   useEffect(() => {
+    initAudioUnlock();
     void testConnection();
     const unsubWallets = subscribeMasterWallets(() => {});
     const unsubCustomCoins = subscribeCustomCurrencies(setCustomCurrencyRecords, () => {});
@@ -247,6 +265,39 @@ export default function App() {
     };
   }, []);
 
+  // Listen for incoming operator messages even when LiveSupportModal is closed
+  useEffect(() => {
+    supportHeaderHydratedRef.current = false;
+    prevUnreadUserRef.current = 0;
+
+    if (!currentUser?.id) {
+      setUnreadSupportCount(0);
+      return;
+    }
+
+    const unsubHeader = subscribeSupportThreadHeader(
+      currentUser.id,
+      (header) => {
+        const unread = header?.unreadByUser || 0;
+        setUnreadSupportCount(unread);
+
+        if (!supportHeaderHydratedRef.current) {
+          prevUnreadUserRef.current = unread;
+          supportHeaderHydratedRef.current = true;
+          return;
+        }
+
+        if (unread > prevUnreadUserRef.current && !isSupportOpenRef.current) {
+          playSound('message');
+        }
+        prevUnreadUserRef.current = unread;
+      },
+      () => {}
+    );
+
+    return () => unsubHeader();
+  }, [currentUser?.id]);
+
   const handleOrderCreated = (order: ExchangeOrder) => {
     saveOrder(order);
     setCurrentOrder(order);
@@ -282,6 +333,15 @@ export default function App() {
         onOpenSupport={() => setIsSupportOpen(true)}
         currentUser={currentUser}
         isPaused={settings.isExchangePaused}
+        soundEnabled={soundEnabled}
+        onToggleSound={() => {
+          initAudioUnlock();
+          const next = !soundEnabled;
+          setSoundEnabled(next);
+          setSoundEnabledState(next);
+          if (next) playSound('outgoing');
+        }}
+        unreadSupportCount={unreadSupportCount}
       />
 
       {/* Live Market Quote Marquee Ticker */}
@@ -764,6 +824,11 @@ export default function App() {
       >
         <Headphones className="w-4 h-4" />
         <span>Поддержка 24/7</span>
+        {unreadSupportCount > 0 && (
+          <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#04120C] text-emerald-400 text-[10px] font-bold flex items-center justify-center leading-none">
+            {unreadSupportCount}
+          </span>
+        )}
       </button>
 
       {/* Mobile Fixed Thumb-Zone Bottom Bar */}

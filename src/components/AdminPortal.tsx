@@ -24,7 +24,15 @@ import {
   Eye,
   EyeOff,
   Pencil,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
+import {
+  initAudioUnlock,
+  isSoundEnabled,
+  setSoundEnabled,
+  playSound,
+} from '../services/soundService';
 import { UserProfile, WithdrawalTransaction, DepositTransaction } from '../types/user';
 import { Currency, ExchangeOrder } from '../types/crypto';
 import {
@@ -217,11 +225,26 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [customTxHashInput, setCustomTxHashInput] = useState('');
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [soundEnabled, setSoundEnabledState] = useState<boolean>(() => isSoundEnabled());
+  const [isActionSubmitting, setIsActionSubmitting] = useState(false);
+
+  const threadsHydratedRef = useRef(false);
+  const knownThreadUnreadRef = useRef<Record<string, number>>({});
+  const depositsHydratedRef = useRef(false);
+  const knownDepositStatusRef = useRef<Record<string, string>>({});
+  const withdrawalsHydratedRef = useRef(false);
+  const knownWithdrawalStateRef = useRef<Record<string, string>>({});
+  const ordersHydratedRef = useRef(false);
+  const knownOrderIdsRef = useRef<Set<string>>(new Set());
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3500);
   };
+
+  useEffect(() => {
+    initAudioUnlock();
+  }, []);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (fbUser) => {
@@ -235,21 +258,171 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
   // Real-time Firestore subscriptions for Admin
   useEffect(() => {
-    if (!isOpen || !isAuthenticated) return;
+    if (!isOpen || !isAuthenticated) {
+      threadsHydratedRef.current = false;
+      knownThreadUnreadRef.current = {};
+      depositsHydratedRef.current = false;
+      knownDepositStatusRef.current = {};
+      withdrawalsHydratedRef.current = false;
+      knownWithdrawalStateRef.current = {};
+      ordersHydratedRef.current = false;
+      knownOrderIdsRef.current = new Set();
+      return;
+    }
 
-    const unsubUsers = subscribeAllUsersForAdmin((list) => {
-      setUsers(list);
-      setWalletTargetUserId((prev) => prev || list[0]?.id || '');
-      if (onDataChanged) onDataChanged();
-    });
+    const unsubUsers = subscribeAllUsersForAdmin(
+      (list) => {
+        setUsers(list);
+        setWalletTargetUserId((prev) => prev || list[0]?.id || '');
+        if (onDataChanged) onDataChanged();
+      },
+      (err) => {
+        console.error('Admin users subscription error:', err);
+        showToast('Ошибка загрузки списка клиентов.');
+      }
+    );
 
-    const unsubWithdrawals = subscribeAllWithdrawalsForAdmin(setWithdrawals);
-    const unsubDeposits = subscribeAllDepositsForAdmin(setDeposits);
-    const unsubOrders = subscribeAllOrdersForAdmin(setOrders);
+    const unsubWithdrawals = subscribeAllWithdrawalsForAdmin(
+      (list) => {
+        setWithdrawals(list);
+        if (!withdrawalsHydratedRef.current) {
+          const map: Record<string, string> = {};
+          list.forEach((w) => {
+            map[w.id] = `${w.status}:${w.replacementSubmittedAt || 0}`;
+          });
+          knownWithdrawalStateRef.current = map;
+          withdrawalsHydratedRef.current = true;
+          return;
+        }
+
+        let triggerFundsSound = false;
+        let lastNotice = '';
+        const nextMap: Record<string, string> = {};
+        list.forEach((w) => {
+          const sig = `${w.status}:${w.replacementSubmittedAt || 0}`;
+          nextMap[w.id] = sig;
+          const prevSig = knownWithdrawalStateRef.current[w.id];
+          if (!prevSig && w.status === 'pending') {
+            triggerFundsSound = true;
+            lastNotice = `Новая заявка на вывод: ${w.amount} ${w.currencyId.toUpperCase()}`;
+          } else if (prevSig && prevSig !== sig && w.replacementSubmittedAt) {
+            triggerFundsSound = true;
+            lastNotice = `Клиент указал новые реквизиты по спору ${w.id}`;
+          }
+        });
+        knownWithdrawalStateRef.current = nextMap;
+        if (triggerFundsSound) {
+          playSound('funds');
+          if (lastNotice) showToast(lastNotice);
+        }
+      },
+      (err) => {
+        console.error('Admin withdrawals subscription error:', err);
+        showToast('Ошибка синхронизации выводов.');
+      }
+    );
+
+    const unsubDeposits = subscribeAllDepositsForAdmin(
+      (list) => {
+        setDeposits(list);
+        if (!depositsHydratedRef.current) {
+          const map: Record<string, string> = {};
+          list.forEach((d) => {
+            map[d.id] = d.status;
+          });
+          knownDepositStatusRef.current = map;
+          depositsHydratedRef.current = true;
+          return;
+        }
+
+        let triggerFundsSound = false;
+        let lastNotice = '';
+        const nextMap: Record<string, string> = {};
+        list.forEach((d) => {
+          nextMap[d.id] = d.status;
+          const prevStatus = knownDepositStatusRef.current[d.id];
+          if (!prevStatus || (prevStatus !== 'confirmed' && d.status === 'confirmed')) {
+            triggerFundsSound = true;
+            lastNotice =
+              d.status === 'confirmed'
+                ? `Средства отправлены / депозит +${d.amount} ${d.currencyId.toUpperCase()}`
+                : `Новая заявка на депозит: +${d.amount} ${d.currencyId.toUpperCase()}`;
+          }
+        });
+        knownDepositStatusRef.current = nextMap;
+        if (triggerFundsSound) {
+          playSound('funds');
+          if (lastNotice) showToast(lastNotice);
+        }
+      },
+      (err) => {
+        console.error('Admin deposits subscription error:', err);
+        showToast('Ошибка синхронизации депозитов.');
+      }
+    );
+
+    const unsubOrders = subscribeAllOrdersForAdmin(
+      (list) => {
+        setOrders(list);
+        if (!ordersHydratedRef.current) {
+          knownOrderIdsRef.current = new Set(list.map((o) => o.id));
+          ordersHydratedRef.current = true;
+          return;
+        }
+
+        let hasNewOrder = false;
+        let lastOrderNotice = '';
+        const nextSet = new Set<string>();
+        list.forEach((o) => {
+          nextSet.add(o.id);
+          if (!knownOrderIdsRef.current.has(o.id)) {
+            hasNewOrder = true;
+            lastOrderNotice = `Новая заявка на обмен: ${o.fromAmount} ${o.fromCurrencyId.toUpperCase()} → ${o.toCurrencyId.toUpperCase()}`;
+          }
+        });
+        knownOrderIdsRef.current = nextSet;
+        if (hasNewOrder) {
+          playSound('funds');
+          if (lastOrderNotice) showToast(lastOrderNotice);
+        }
+      },
+      (err) => {
+        console.error('Admin orders subscription error:', err);
+      }
+    );
+
     const unsubThreads = subscribeAllSupportThreadsForAdmin(
       (list) => {
         setSupportThreads(list);
         setSelectedChatUserId((prev) => prev || list[0]?.userId || '');
+
+        if (!threadsHydratedRef.current) {
+          const map: Record<string, number> = {};
+          list.forEach((t) => {
+            map[t.userId] = t.unreadByAdmin || 0;
+          });
+          knownThreadUnreadRef.current = map;
+          threadsHydratedRef.current = true;
+          return;
+        }
+
+        let hasIncomingMsg = false;
+        let senderNotice = '';
+        const nextMap: Record<string, number> = {};
+        list.forEach((t) => {
+          const unread = t.unreadByAdmin || 0;
+          nextMap[t.userId] = unread;
+          const prevUnread = knownThreadUnreadRef.current[t.userId] ?? 0;
+          if (unread > prevUnread) {
+            hasIncomingMsg = true;
+            senderNotice = `Новое сообщение от @${t.userLogin}`;
+          }
+        });
+        knownThreadUnreadRef.current = nextMap;
+        if (hasIncomingMsg) {
+          playSound('message');
+          if (senderNotice) showToast(senderNotice);
+        }
       },
       (err) => {
         console.error('Admin support threads subscription error:', err);
@@ -394,17 +567,25 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   // Assign custom wallet address to specific user
   const handleAssignUserWallet = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!walletTargetUserId || !walletAddressInput.trim()) return;
-    const updated = await assignUserDepositWallet({
-      userId: walletTargetUserId,
-      networkId: walletTargetNetworkId,
-      address: walletAddressInput.trim(),
-      memo: walletMemoInput.trim() || undefined,
-    });
-    if (updated) {
-      showToast(
-        `Персональный адрес для @${updated.login} (${walletTargetNetworkId}) назначен и уже синхронизирован с его кабинетом.`
-      );
+    if (!walletTargetUserId || !walletAddressInput.trim() || isActionSubmitting) return;
+    setIsActionSubmitting(true);
+    try {
+      const updated = await assignUserDepositWallet({
+        userId: walletTargetUserId,
+        networkId: walletTargetNetworkId,
+        address: walletAddressInput.trim(),
+        memo: walletMemoInput.trim() || undefined,
+      });
+      if (updated) {
+        showToast(
+          `Персональный адрес для @${updated.login} (${walletTargetNetworkId}) назначен и уже синхронизирован с его кабинетом.`
+        );
+      }
+    } catch (err) {
+      console.error('Assign wallet error:', err);
+      showToast(err instanceof Error ? err.message : 'Не удалось назначить кошелёк клиенту.');
+    } finally {
+      setIsActionSubmitting(false);
     }
   };
 
@@ -566,6 +747,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         sender: 'operator',
         text,
       });
+      playSound('outgoing');
       setChatReplyInput('');
       await markThreadReadByAdmin(activeChatUserId).catch(() => {});
     } catch (err) {
@@ -578,28 +760,56 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
   // Action: Freeze user withdrawals
   const handleConfirmFreeze = async () => {
-    if (!freezingUser) return;
-    await freezeUserWithdrawals(freezingUser.id, freezeReasonInput, withdrawals);
-    showToast(`Выводы для клиента @${freezingUser.login} заморожены.`);
-    setFreezingUser(null);
+    if (!freezingUser || isActionSubmitting) return;
+    setIsActionSubmitting(true);
+    try {
+      const reason =
+        freezeReasonInput.trim().slice(0, 390) ||
+        'Подозрительная активность / Проверка происхождения средств (AML)';
+      await freezeUserWithdrawals(freezingUser.id, reason, withdrawals);
+      showToast(`Выводы для клиента @${freezingUser.login} заморожены.`);
+      setFreezingUser(null);
+    } catch (err) {
+      console.error('Freeze user error:', err);
+      showToast(err instanceof Error ? err.message : 'Не удалось заморозить вывод клиента.');
+    } finally {
+      setIsActionSubmitting(false);
+    }
   };
 
   // Action: Unfreeze user withdrawals
   const handleUnfreeze = async (userId: string) => {
-    await unfreezeUserWithdrawals(userId, withdrawals);
-    const client = users.find((u) => u.id === userId);
-    showToast(`Выводы для клиента @${client?.login || userId} разблокированы.`);
+    if (isActionSubmitting) return;
+    setIsActionSubmitting(true);
+    try {
+      await unfreezeUserWithdrawals(userId, withdrawals);
+      const client = users.find((u) => u.id === userId);
+      showToast(`Выводы для клиента @${client?.login || userId} разблокированы, баннер спора снят.`);
+    } catch (err) {
+      console.error('Unfreeze user error:', err);
+      showToast(err instanceof Error ? err.message : 'Не удалось разблокировать вывод клиента.');
+    } finally {
+      setIsActionSubmitting(false);
+    }
   };
 
   // Action: Freeze specific withdrawal and open dispute
   const handleConfirmFreezeWithdrawal = async () => {
-    if (!freezingWithdrawal) return;
-    await freezeWithdrawalAndOpenDispute(
-      freezingWithdrawal.id,
-      withdrawalFreezeReasonInput.trim() || 'Проверка безопасности и реквизитов получателя'
-    );
-    showToast(`Заявка ${freezingWithdrawal.id} заморожена, открыт спор.`);
-    setFreezingWithdrawal(null);
+    if (!freezingWithdrawal || isActionSubmitting) return;
+    setIsActionSubmitting(true);
+    try {
+      const reason =
+        withdrawalFreezeReasonInput.trim().slice(0, 390) ||
+        'Проверка безопасности и реквизитов получателя';
+      await freezeWithdrawalAndOpenDispute(freezingWithdrawal.id, reason);
+      showToast(`Заявка ${freezingWithdrawal.id} заморожена, открыт спор.`);
+      setFreezingWithdrawal(null);
+    } catch (err) {
+      console.error('Freeze withdrawal error:', err);
+      showToast(err instanceof Error ? err.message : 'Не удалось заморозить заявку на вывод.');
+    } finally {
+      setIsActionSubmitting(false);
+    }
   };
 
   // Helper to open manual payout modal with replacement address pre-selected
@@ -611,33 +821,61 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
   // Action: Resolve dispute and trigger manual payout
   const handleConfirmManualPayout = async () => {
-    if (!resolvingWithdrawal) return;
-    const finalAddress = selectedPayoutAddress.trim() || resolvingWithdrawal.targetAddress;
+    if (!resolvingWithdrawal || isActionSubmitting) return;
+    setIsActionSubmitting(true);
+    try {
+      const finalAddress = selectedPayoutAddress.trim() || resolvingWithdrawal.targetAddress;
+      const res = await resolveDisputeAndManualPayout({
+        withdrawalId: resolvingWithdrawal.id,
+        resolutionNote: resolutionNoteInput.trim().slice(0, 390),
+        payoutAddress: finalAddress,
+        customTxHash: customTxHashInput.trim() || undefined,
+      });
 
-    const res = await resolveDisputeAndManualPayout({
-      withdrawalId: resolvingWithdrawal.id,
-      resolutionNote: resolutionNoteInput,
-      payoutAddress: finalAddress,
-      customTxHash: customTxHashInput.trim() || undefined,
-    });
-
-    if (res.success) {
-      showToast(
-        `Спор решен. Выплата ${resolvingWithdrawal.id} отправлена на адрес ${finalAddress}.`
-      );
-      setResolvingWithdrawal(null);
-      setSelectedPayoutAddress('');
-      setCustomTxHashInput('');
+      if (res.success) {
+        playSound('outgoing');
+        showToast(
+          `Спор решен. Выплата ${resolvingWithdrawal.id} отправлена на адрес ${finalAddress}.`
+        );
+        setResolvingWithdrawal(null);
+        setSelectedPayoutAddress('');
+        setCustomTxHashInput('');
+      } else {
+        showToast('Заявка не найдена или уже обработана.');
+      }
+    } catch (err) {
+      console.error('Resolve dispute error:', err);
+      showToast(err instanceof Error ? err.message : 'Не удалось завершить спор и выполнить выплату.');
+    } finally {
+      setIsActionSubmitting(false);
     }
   };
 
   // Action: Reject withdrawal and refund
   const handleConfirmRejectWithdrawal = async () => {
-    if (!rejectingWithdrawal) return;
-    const reason = rejectReasonInput.trim() || 'Отклонено службой безопасности';
-    await rejectWithdrawalAndRefund(rejectingWithdrawal.id, reason);
-    showToast(`Вывод ${rejectingWithdrawal.id} отклонен, средства возвращены клиенту.`);
-    setRejectingWithdrawal(null);
+    if (!rejectingWithdrawal || isActionSubmitting) return;
+    setIsActionSubmitting(true);
+    try {
+      const reason =
+        rejectReasonInput.trim().slice(0, 390) || 'Отклонено службой безопасности';
+      const updated = await rejectWithdrawalAndRefund(rejectingWithdrawal.id, reason);
+      if (updated) {
+        playSound('outgoing');
+        showToast(`Вывод ${rejectingWithdrawal.id} отклонён, средства возвращены на баланс клиента.`);
+      } else {
+        showToast('Заявка уже завершена или отменена.');
+      }
+      setRejectingWithdrawal(null);
+    } catch (err) {
+      console.error('Reject withdrawal error:', err);
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'Не удалось вернуть средства на баланс. Проверьте права доступа или длину причины.'
+      );
+    } finally {
+      setIsActionSubmitting(false);
+    }
   };
 
   // Filter clients
@@ -742,6 +980,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     : undefined;
 
   return (
+    <>
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-5 bg-black/85 backdrop-blur-md animate-in fade-in duration-200"
       onClick={onClose}
@@ -767,6 +1006,25 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                initAudioUnlock();
+                const next = !soundEnabled;
+                setSoundEnabled(next);
+                setSoundEnabledState(next);
+                if (next) playSound('outgoing');
+              }}
+              className={`px-2.5 py-1.5 text-xs border rounded-lg transition-colors flex items-center gap-1.5 ${
+                soundEnabled
+                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35 hover:bg-emerald-500/25'
+                  : 'bg-white/[0.04] text-slate-400 border-white/[0.08] hover:text-white'
+              }`}
+              title={soundEnabled ? 'Звуковые уведомления включены' : 'Звуковые уведомления выключены'}
+            >
+              {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">{soundEnabled ? 'Звук вкл' : 'Без звука'}</span>
+            </button>
             {isAuthenticated && (
               <button
                 type="button"
@@ -1051,7 +1309,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         <div
                           key={client.id}
                           className={`p-5 rounded-2xl border transition-colors ${
-                            client.withdrawalsFrozen
+                            client.withdrawalsFrozen || client.disputeOpen
                               ? 'bg-red-950/15 border-red-500/35'
                               : 'bg-[#0C1017] border-white/[0.08]'
                           }`}
@@ -1066,8 +1324,18 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                                 <span className="font-semibold text-white">{client.name}</span>
                                 <span className="font-mono text-[#E2C98F]">@{client.login}</span>
                                 <span aria-hidden="true" className="text-slate-600">·</span>
-                                <span className={client.withdrawalsFrozen ? 'text-red-400 font-medium' : 'text-emerald-400 font-medium'}>
-                                  {client.withdrawalsFrozen ? 'Вывод заморожен' : 'Вывод разрешён'}
+                                <span
+                                  className={
+                                    client.withdrawalsFrozen || client.disputeOpen
+                                      ? 'text-red-400 font-medium'
+                                      : 'text-emerald-400 font-medium'
+                                  }
+                                >
+                                  {client.withdrawalsFrozen
+                                    ? 'Вывод заморожен'
+                                    : client.disputeOpen
+                                    ? 'Открыт спор'
+                                    : 'Вывод разрешён'}
                                 </span>
                                 {assignedCount > 0 && (
                                   <>
@@ -1079,9 +1347,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                                 )}
                               </div>
 
-                              {client.freezeReason && (
+                              {(client.freezeReason || client.disputeReason) && (
                                 <p className="text-xs text-red-300">
-                                  Причина блокировки: {client.freezeReason}
+                                  Причина блокировки / спора: {client.freezeReason || client.disputeReason}
                                 </p>
                               )}
                             </div>
@@ -1120,11 +1388,12 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                                 <span>Сделки ({txCount})</span>
                               </button>
 
-                              {client.withdrawalsFrozen ? (
+                              {client.withdrawalsFrozen || client.disputeOpen ? (
                                 <button
                                   type="button"
+                                  disabled={isActionSubmitting}
                                   onClick={() => void handleUnfreeze(client.id)}
-                                  className="px-3 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-[#04120C] font-bold rounded-lg text-xs transition-colors flex items-center gap-1.5"
+                                  className="px-3 py-1.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-[#04120C] font-bold rounded-lg text-xs transition-colors flex items-center gap-1.5"
                                 >
                                   <Unlock className="w-3.5 h-3.5" />
                                   <span>Разблокировать</span>
@@ -1132,8 +1401,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                               ) : (
                                 <button
                                   type="button"
+                                  disabled={isActionSubmitting}
                                   onClick={() => setFreezingUser(client)}
-                                  className="px-3 py-1.5 bg-red-600/90 hover:bg-red-500 text-white font-semibold rounded-lg text-xs transition-colors flex items-center gap-1.5"
+                                  className="px-3 py-1.5 bg-red-600/90 hover:bg-red-500 disabled:opacity-50 text-white font-semibold rounded-lg text-xs transition-colors flex items-center gap-1.5"
                                 >
                                   <Lock className="w-3.5 h-3.5" />
                                   <span>Заморозить</span>
@@ -1144,7 +1414,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
                           <div className="pt-3 flex flex-wrap items-center gap-2">
                             <span className="text-[11px] text-slate-500 mr-1">Балансы:</span>
-                            {Object.entries(client.balances).map(([currId, amount]) => (
+                            {Object.entries(client.balances || {}).map(([currId, amount]) => (
                               <span
                                 key={currId}
                                 className="px-2.5 py-1 bg-[#07090D] border border-white/[0.07] rounded-lg font-mono text-xs tabular-nums"
@@ -2361,6 +2631,20 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                               </button>
                             </div>
                           )}
+
+                          {(client?.withdrawalsFrozen || client?.disputeOpen) && (
+                            <div className="pt-1">
+                              <button
+                                type="button"
+                                disabled={isActionSubmitting}
+                                onClick={() => void handleUnfreeze(w.userId)}
+                                className="px-3 py-1.5 bg-white/[0.05] hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 rounded-lg text-[11px] font-medium transition-colors inline-flex items-center gap-1.5"
+                              >
+                                <Unlock className="w-3.5 h-3.5" />
+                                <span>Снять заморозку и закрыть баннер спора у клиента</span>
+                              </button>
+                            </div>
+                          )}
                         </div>
                       );
                     })
@@ -2478,11 +2762,18 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           </>
         )}
       </div>
+    </div>
 
       {/* MODAL: Freeze User Withdrawals */}
       {freezingUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-          <div className="w-full max-w-md surface-luxury rounded-2xl p-6 space-y-4">
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+          onClick={() => !isActionSubmitting && setFreezingUser(null)}
+        >
+          <div
+            className="w-full max-w-md surface-luxury rounded-2xl p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-center gap-2 text-red-400">
               <ShieldAlert className="w-5 h-5 shrink-0" />
               <h3 className="font-display text-sm font-semibold text-white">
@@ -2492,23 +2783,26 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             <textarea
               value={freezeReasonInput}
               onChange={(e) => setFreezeReasonInput(e.target.value)}
+              maxLength={390}
               rows={3}
-              className="w-full p-3 bg-[#07090D] border border-white/[0.1] rounded-xl text-xs text-white focus:outline-none focus:border-red-500"
+              className="w-full p-3 bg-[#07090D] border border-white/[0.1] rounded-xl text-base sm:text-xs text-white focus:outline-none focus:border-red-500"
             />
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
+                disabled={isActionSubmitting}
                 onClick={() => setFreezingUser(null)}
-                className="px-4 py-2 bg-white/[0.06] hover:bg-white/[0.1] text-slate-300 rounded-xl text-xs font-medium"
+                className="px-4 py-2 bg-white/[0.06] hover:bg-white/[0.1] disabled:opacity-50 text-slate-300 rounded-xl text-xs font-medium"
               >
                 Отмена
               </button>
               <button
                 type="button"
+                disabled={isActionSubmitting}
                 onClick={() => void handleConfirmFreeze()}
-                className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white font-bold rounded-xl text-xs"
+                className="px-4 py-2 bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white font-bold rounded-xl text-xs"
               >
-                Подтвердить заморозку
+                {isActionSubmitting ? 'Сохранение...' : 'Подтвердить заморозку'}
               </button>
             </div>
           </div>
@@ -2517,31 +2811,40 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
       {/* MODAL: Freeze Withdrawal & Open Dispute */}
       {freezingWithdrawal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-          <div className="w-full max-w-md surface-luxury rounded-2xl p-6 space-y-4">
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+          onClick={() => !isActionSubmitting && setFreezingWithdrawal(null)}
+        >
+          <div
+            className="w-full max-w-md surface-luxury rounded-2xl p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
             <h3 className="font-display text-sm font-semibold text-white">
               Заморозить вывод {freezingWithdrawal.id}
             </h3>
             <textarea
               value={withdrawalFreezeReasonInput}
               onChange={(e) => setWithdrawalFreezeReasonInput(e.target.value)}
+              maxLength={390}
               rows={3}
-              className="w-full p-3 bg-[#07090D] border border-white/[0.1] rounded-xl text-xs text-white focus:outline-none focus:border-amber-500"
+              className="w-full p-3 bg-[#07090D] border border-white/[0.1] rounded-xl text-base sm:text-xs text-white focus:outline-none focus:border-amber-500"
             />
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
+                disabled={isActionSubmitting}
                 onClick={() => setFreezingWithdrawal(null)}
-                className="px-4 py-2 bg-white/[0.06] text-slate-300 rounded-xl text-xs"
+                className="px-4 py-2 bg-white/[0.06] disabled:opacity-50 text-slate-300 rounded-xl text-xs"
               >
                 Отмена
               </button>
               <button
                 type="button"
+                disabled={isActionSubmitting}
                 onClick={() => void handleConfirmFreezeWithdrawal()}
-                className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-[#080B10] font-bold rounded-xl text-xs"
+                className="px-4 py-2 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-[#080B10] font-bold rounded-xl text-xs"
               >
-                Заморозить и открыть спор
+                {isActionSubmitting ? 'Сохранение...' : 'Заморозить и открыть спор'}
               </button>
             </div>
           </div>
@@ -2550,31 +2853,41 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
       {/* MODAL: Reject Withdrawal & Refund */}
       {rejectingWithdrawal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-          <div className="w-full max-w-md surface-luxury rounded-2xl p-6 space-y-4">
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+          onClick={() => !isActionSubmitting && setRejectingWithdrawal(null)}
+        >
+          <div
+            className="w-full max-w-md surface-luxury rounded-2xl p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
             <h3 className="font-display text-sm font-semibold text-white">
               Отклонить вывод {rejectingWithdrawal.id} и вернуть средства
             </h3>
             <textarea
               value={rejectReasonInput}
               onChange={(e) => setRejectReasonInput(e.target.value)}
+              maxLength={390}
               rows={3}
-              className="w-full p-3 bg-[#07090D] border border-white/[0.1] rounded-xl text-xs text-white focus:outline-none focus:border-red-500"
+              placeholder="Укажите причину возврата средств на баланс..."
+              className="w-full p-3 bg-[#07090D] border border-white/[0.1] rounded-xl text-base sm:text-xs text-white focus:outline-none focus:border-red-500"
             />
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
+                disabled={isActionSubmitting}
                 onClick={() => setRejectingWithdrawal(null)}
-                className="px-4 py-2 bg-white/[0.06] text-slate-300 rounded-xl text-xs"
+                className="px-4 py-2 bg-white/[0.06] disabled:opacity-50 text-slate-300 rounded-xl text-xs"
               >
                 Отмена
               </button>
               <button
                 type="button"
+                disabled={isActionSubmitting}
                 onClick={() => void handleConfirmRejectWithdrawal()}
-                className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white font-bold rounded-xl text-xs"
+                className="px-4 py-2 bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white font-bold rounded-xl text-xs"
               >
-                Отклонить и вернуть на баланс
+                {isActionSubmitting ? 'Возврат...' : 'Отклонить и вернуть на баланс'}
               </button>
             </div>
           </div>
@@ -2583,8 +2896,14 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
       {/* MODAL: Resolve Dispute & Manual Payout */}
       {resolvingWithdrawal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-          <div className="w-full max-w-lg surface-luxury rounded-2xl p-6 space-y-4">
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+          onClick={() => !isActionSubmitting && setResolvingWithdrawal(null)}
+        >
+          <div
+            className="w-full max-w-lg surface-luxury rounded-2xl p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
             <h3 className="font-display text-sm font-semibold text-white">
               Ручной вывод · {resolvingWithdrawal.id}
             </h3>
@@ -2614,7 +2933,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 type="text"
                 value={selectedPayoutAddress}
                 onChange={(e) => setSelectedPayoutAddress(e.target.value)}
-                className="w-full p-2.5 bg-[#07090D] border border-emerald-500/40 rounded-xl text-xs text-emerald-300 font-mono focus:outline-none focus:border-emerald-500"
+                className="w-full p-2.5 bg-[#07090D] border border-emerald-500/40 rounded-xl text-base sm:text-xs text-emerald-300 font-mono focus:outline-none focus:border-emerald-500"
               />
             </div>
 
@@ -2625,8 +2944,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               <textarea
                 value={resolutionNoteInput}
                 onChange={(e) => setResolutionNoteInput(e.target.value)}
+                maxLength={390}
                 rows={2}
-                className="w-full p-2.5 bg-[#07090D] border border-white/[0.09] rounded-xl text-xs text-white focus:outline-none focus:border-emerald-500"
+                className="w-full p-2.5 bg-[#07090D] border border-white/[0.09] rounded-xl text-base sm:text-xs text-white focus:outline-none focus:border-emerald-500"
               />
             </div>
 
@@ -2639,29 +2959,31 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 value={customTxHashInput}
                 onChange={(e) => setCustomTxHashInput(e.target.value)}
                 placeholder="Оставьте пустым для авто-генерации тестового TXID"
-                className="w-full p-2.5 bg-[#07090D] border border-white/[0.09] rounded-xl text-xs text-white font-mono focus:outline-none focus:border-emerald-500"
+                className="w-full p-2.5 bg-[#07090D] border border-white/[0.09] rounded-xl text-base sm:text-xs text-white font-mono focus:outline-none focus:border-emerald-500"
               />
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
                 type="button"
+                disabled={isActionSubmitting}
                 onClick={() => setResolvingWithdrawal(null)}
-                className="px-4 py-2 bg-white/[0.06] text-slate-300 rounded-xl text-xs"
+                className="px-4 py-2 bg-white/[0.06] disabled:opacity-50 text-slate-300 rounded-xl text-xs"
               >
                 Отмена
               </button>
               <button
                 type="button"
+                disabled={isActionSubmitting}
                 onClick={() => void handleConfirmManualPayout()}
-                className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-[#04120C] font-bold rounded-xl text-xs"
+                className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-[#04120C] font-bold rounded-xl text-xs"
               >
-                Одобрить и выплатить
+                {isActionSubmitting ? 'Обработка...' : 'Одобрить и выплатить'}
               </button>
             </div>
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 };

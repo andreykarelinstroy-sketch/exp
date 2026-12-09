@@ -5,6 +5,8 @@ import {
   ShieldAlert,
   Headphones,
   HelpCircle,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { UserProfile } from '../types/user';
 import { hapticFeedback } from '../services/telegramWebApp';
@@ -16,6 +18,9 @@ interface HeaderProps {
   onOpenSupport: () => void;
   currentUser: UserProfile | null;
   isPaused: boolean;
+  soundEnabled?: boolean;
+  onToggleSound?: () => void;
+  unreadSupportCount?: number;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -25,6 +30,9 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenSupport,
   currentUser,
   isPaused,
+  soundEnabled = true,
+  onToggleSound,
+  unreadSupportCount = 0,
 }) => {
   const navItems: Array<{ id: HeaderProps['activeTab']; label: string }> = [
     { id: 'exchange', label: 'Обмен' },
@@ -91,6 +99,25 @@ export const Header: React.FC<HeaderProps> = ({
 
         {/* Zone 3: Action Cluster */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {onToggleSound && (
+            <button
+              type="button"
+              onClick={() => {
+                hapticFeedback('light');
+                onToggleSound();
+              }}
+              className={`flex items-center justify-center w-9 h-9 rounded-lg border transition-colors ${
+                soundEnabled
+                  ? 'bg-white/[0.04] hover:bg-white/[0.08] text-slate-300 border-white/[0.08]'
+                  : 'bg-white/[0.02] text-slate-500 border-white/[0.06]'
+              }`}
+              title={soundEnabled ? 'Выключить звук уведомлений' : 'Включить звук уведомлений'}
+              aria-label={soundEnabled ? 'Выключить звук уведомлений' : 'Включить звук уведомлений'}
+            >
+              {soundEnabled ? <Volume2 className="w-4 h-4 text-emerald-400" /> : <VolumeX className="w-4 h-4" />}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => {
@@ -114,11 +141,16 @@ export const Header: React.FC<HeaderProps> = ({
               hapticFeedback('light');
               onOpenSupport();
             }}
-            className="md:hidden flex items-center justify-center w-9 h-9 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border border-emerald-500/30 rounded-lg transition-colors"
+            className="md:hidden relative flex items-center justify-center w-9 h-9 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border border-emerald-500/30 rounded-lg transition-colors"
             title="Онлайн-поддержка 24/7"
             aria-label="Чат с поддержкой"
           >
             <Headphones className="w-4 h-4" />
+            {unreadSupportCount > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-emerald-400 text-[#04120C] text-[10px] font-bold flex items-center justify-center leading-none">
+                {unreadSupportCount}
+              </span>
+            )}
           </button>
 
           <button

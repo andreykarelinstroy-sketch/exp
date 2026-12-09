@@ -12,6 +12,7 @@ import {
 } from '../services/supportService';
 import { signInWithGoogleCabinet } from '../services/userService';
 import { hapticFeedback } from '../services/telegramWebApp';
+import { playSound } from '../services/soundService';
 
 interface LiveSupportModalProps {
   isOpen: boolean;
@@ -40,6 +41,8 @@ export const LiveSupportModal: React.FC<LiveSupportModalProps> = ({
   const [chatError, setChatError] = useState<string | null>(null);
   const [authMsg, setAuthMsg] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const msgsHydratedRef = useRef(false);
+  const knownMsgIdsRef = useRef<Set<string>>(new Set());
 
   const quickQuestions = [
     'Выдайте кошелёк для пополнения',
@@ -49,6 +52,9 @@ export const LiveSupportModal: React.FC<LiveSupportModalProps> = ({
   ];
 
   useEffect(() => {
+    msgsHydratedRef.current = false;
+    knownMsgIdsRef.current = new Set();
+
     if (!isOpen || !currentUser) {
       setMessages([]);
       setThreadHeader(null);
@@ -93,6 +99,25 @@ export const LiveSupportModal: React.FC<LiveSupportModalProps> = ({
         (msgs) => {
           setMessages(msgs);
           setChatError(null);
+
+          if (!msgsHydratedRef.current) {
+            knownMsgIdsRef.current = new Set(msgs.map((m) => m.id));
+            msgsHydratedRef.current = true;
+            return;
+          }
+
+          let hasNewOperatorReply = false;
+          const nextIds = new Set<string>();
+          msgs.forEach((m) => {
+            nextIds.add(m.id);
+            if (!knownMsgIdsRef.current.has(m.id) && m.sender === 'operator') {
+              hasNewOperatorReply = true;
+            }
+          });
+          knownMsgIdsRef.current = nextIds;
+          if (hasNewOperatorReply) {
+            playSound('message');
+          }
         },
         (err) => {
           console.error('Support messages subscription error:', err);
@@ -136,6 +161,7 @@ export const LiveSupportModal: React.FC<LiveSupportModalProps> = ({
         text,
       });
       hapticFeedback('light');
+      playSound('outgoing');
       if (textToSend === undefined) {
         setInput('');
       }

@@ -9,36 +9,36 @@ export const AtmosphericBackdrop: React.FC = () => {
       className="pointer-events-none select-none absolute inset-0 overflow-hidden"
       aria-hidden="true"
     >
-      {/* Upper Sculptural Obsidian & Brushed Titanium Texture */}
-      <div className="relative w-full h-[780px] sm:h-[860px] bg-gradient-to-br from-[#0B0F17] via-[#05070A] to-[#07110D]">
+      {/* Upper Sculptural Obsidian Silk Ambient Texture */}
+      <div className="relative w-full h-[780px] sm:h-[860px] bg-gradient-to-br from-[#0A0E15] via-[#06080C] to-[#081018]">
         {!imgFailed && (
           <img
             src={obsidianSilkBackdrop}
             alt=""
             referrerPolicy="no-referrer"
             onError={() => setImgFailed(true)}
-            className="w-full h-full object-cover object-center opacity-[0.44] saturate-[1.08]"
+            className="w-full h-full object-cover object-center opacity-[0.42]"
           />
         )}
 
         {/* Measured Contrast Scrims for >10:1 Typography Readability */}
-        <div className="absolute inset-0 bg-gradient-to-r from-[#05070A]/88 via-[#05070A]/52 to-[#05070A]/38" />
-        <div className="absolute inset-0 bg-gradient-to-b from-[#05070A]/45 via-transparent to-[#05070A]" />
+        <div className="absolute inset-0 bg-gradient-to-r from-[#06080C]/90 via-[#06080C]/58 to-[#06080C]/45" />
+        <div className="absolute inset-0 bg-gradient-to-b from-[#06080C]/40 via-transparent to-[#06080C]" />
       </div>
 
-      {/* Ambient Champagne & Emerald Radial Lighting Fields */}
+      {/* Ambient Emerald & Champagne Gold Radial Lighting Fields */}
       <div
-        className="absolute -top-24 right-[-8%] w-[760px] h-[620px] rounded-full blur-3xl opacity-75"
+        className="absolute -top-16 right-[-8%] w-[760px] h-[620px] rounded-full blur-3xl opacity-85"
         style={{
           background:
-            'radial-gradient(circle, rgba(16, 185, 129, 0.095) 0%, rgba(16, 185, 129, 0.025) 45%, transparent 72%)',
+            'radial-gradient(circle, rgba(16, 185, 129, 0.11) 0%, rgba(16, 185, 129, 0.025) 48%, transparent 74%)',
         }}
       />
       <div
-        className="absolute top-12 left-[-10%] w-[640px] h-[520px] rounded-full blur-3xl opacity-75"
+        className="absolute top-16 left-[-10%] w-[560px] h-[460px] rounded-full blur-3xl opacity-75"
         style={{
           background:
-            'radial-gradient(circle, rgba(226, 201, 143, 0.075) 0%, rgba(226, 201, 143, 0.02) 48%, transparent 72%)',
+            'radial-gradient(circle, rgba(226, 201, 143, 0.085) 0%, rgba(226, 201, 143, 0.02) 48%, transparent 72%)',
         }}
       />
 
